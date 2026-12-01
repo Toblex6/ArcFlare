@@ -2,13 +2,14 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { arcLabel } from '@/lib/arcLabel';
 import { connection } from 'next/server';
+import { isHrefHidden } from '@/lib/config/publicFeatures';
 
 const docsLinks = [
   { href: '/docs', label: 'Overview' },
   { href: '/docs/api', label: 'API Reference' },
   { href: '/docs/merchant', label: 'Merchant Guide' },
   { href: '/docs/agents', label: 'Agent Guide' },
-];
+].filter(({ href }) => !isHrefHidden(href));
 
 export default async function DocsLayout({ children }: { children: React.ReactNode }) {
   // The shared network label must not be frozen from the build environment.

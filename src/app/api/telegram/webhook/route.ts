@@ -20,7 +20,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   handleStart,
   handleApply,
-  handleAccept,
   handleListJobs,
   handleDeliver,
   handleBalance,
@@ -28,11 +27,12 @@ import {
   handleConfirmWithdraw,
   handleCancelWithdraw,
   handleHelp,
-  handleGasRetry,
   handleHistory,
+  handleRelease,
   extractTrailingPinToken,
   type BotReply,
 } from '@/lib/telegram/botHandlers';
+import { parseReleaseArgs, redactPin, RELEASE_USAGE } from '@/lib/telegram/releaseCommand';
 import { trackUpdate } from '@/lib/telegram/webhookDedupe';
 
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN ?? '';
@@ -84,6 +84,24 @@ function parseCommand(text: string): { command: string; args: string[] } | null 
   return { command, args };
 }
 
+// Removes the user's message that carried a PIN. Bots may delete incoming
+// messages in private chats (Bot API deleteMessage). Returns false when the
+// delete did not happen so the reply can ask the user to delete it.
+async function deleteUserMessage(chatId: number, messageId: number): Promise<boolean> {
+  if (!TELEGRAM_BOT_TOKEN) return false;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/deleteMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, message_id: messageId }),
+    });
+    const body = await res.json().catch(() => null);
+    return res.ok && body?.ok === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const secretHeader = req.headers.get('x-telegram-bot-api-secret-token');
   if (!TELEGRAM_WEBHOOK_SECRET || secretHeader !== TELEGRAM_WEBHOOK_SECRET) {
@@ -121,6 +139,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   let reply: BotReply;
+  // Set when the message carried a PIN, so error logs can scrub it.
+  let sensitivePin: string | undefined;
   try {
     switch (parsed.command) {
       case '/start':
@@ -146,26 +166,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         if (!jobId || submissionParts.length === 0) {
           reply = { text: `Usage: /deliver <jobId> <link or description>` };
         } else {
-          // Optional step-up credential as an explicit pin=XXXX token (never
-          // position-guessed). Stripped before the text reaches the route.
-          const { rest, pin } = extractTrailingPinToken(submissionParts);
+          // A stray pin=XXXX token is stripped so it never lands in the
+          // deliverable text; FlareHQ Jobs delivery itself needs no PIN.
+          const { rest } = extractTrailingPinToken(submissionParts);
           if (rest.length === 0) {
             reply = { text: `Usage: /deliver <jobId> <link or description>` };
           } else {
-            reply = await handleDeliver(telegramUserId, jobId, rest.join(' '), pin);
+            reply = await handleDeliver(telegramUserId, jobId, rest.join(' '));
           }
-        }
-        break;
-      }
-      case '/accept': {
-        const [jobId, ...restArgs] = parsed.args;
-        if (!jobId) {
-          reply = { text: `Usage: /accept <jobId> [amount]` };
-        } else {
-          // Optional amount plus optional explicit pin=XXXX token.
-          const { rest, pin } = extractTrailingPinToken(restArgs);
-          const [amount] = rest;
-          reply = await handleAccept(telegramUserId, jobId, amount, pin);
         }
         break;
       }
@@ -190,13 +198,27 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       case '/cancel':
         reply = await handleCancelWithdraw(telegramUserId);
         break;
-      case '/retrygas':
-        reply = await handleGasRetry(telegramUserId);
-        break;
       case '/history':
       case '/earnings':
         reply = await handleHistory(telegramUserId);
         break;
+      case '/release': {
+        const { jobRef, pin, pinSupplied, pinMalformed } = parseReleaseArgs(parsed.args);
+        sensitivePin = pinSupplied ? (pin ?? parsed.args[1]) : undefined;
+        // Delete the PIN message before doing anything else with it.
+        const deleted = pinSupplied ? await deleteUserMessage(chatId, message.message_id) : true;
+        if (!jobRef) {
+          reply = { text: RELEASE_USAGE };
+        } else if (pinMalformed) {
+          reply = { text: `A payment PIN is 4 to 6 digits. ${RELEASE_USAGE}` };
+        } else {
+          reply = await handleRelease(telegramUserId, jobRef, pin);
+        }
+        if (!deleted) {
+          reply = { ...reply, text: `${reply.text}\n\nI couldn't delete your message with your PIN. Please delete it from this chat yourself.` };
+        }
+        break;
+      }
       default:
         reply = { text: `Unknown command. Type /help to see what's available.` };
     }
@@ -210,15 +232,16 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       String(err);
     const safeMeta: Record<string, unknown> = {
       command: parsed.command,
-      message: circleMessage,
+      message: redactPin(String(circleMessage), sensitivePin),
       url: anyErr?.url,
       method: anyErr?.method,
       status: anyErr?.status,
       code: anyErr?.code,
     };
-    // Remove undefined keys to keep logs compact; never include secrets (no apiKey/entitySecret/botToken)
+    // Remove undefined keys to keep logs compact; never include secrets (no apiKey/entitySecret/botToken/PIN)
     Object.keys(safeMeta).forEach((k) => safeMeta[k] === undefined && delete safeMeta[k]);
-    console.error(`[telegram/webhook] handler error for command ${parsed.command}:`, JSON.stringify(safeMeta), anyErr?.stack ? String(anyErr.stack).split('\n').slice(0, 3).join(' | ') : '');
+    const stack = anyErr?.stack ? redactPin(String(anyErr.stack).split('\n').slice(0, 3).join(' | '), sensitivePin) : '';
+    console.error(`[telegram/webhook] handler error for command ${parsed.command}:`, JSON.stringify(safeMeta), stack);
     reply = { text: `Something went wrong processing that. Please try again.` };
   }
 

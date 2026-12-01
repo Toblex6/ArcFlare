@@ -1,34 +1,42 @@
 export default function MerchantDocsPage() {
-  const sections = [
+  const sections: { title: string; description: string; code?: string }[] = [
     {
-      title: 'Payment Initialization',
-      description: 'Create a hosted USDC checkout link with merchant authentication. The merchant label is not a payout address; the server resolves the merchant wallet. Customers pay it directly; FlareHQ never holds checkout funds.',
-      status: 'Owner verification pending',
+      title: 'Create a checkout',
+      description: 'Create a hosted USDC checkout link with your API key. The merchant label is only a display name; the server resolves your merchant wallet. Customers pay it directly, so FlareHQ never holds checkout funds.',
       code: `POST /api/payments/initialize
+x-api-key: YOUR_API_KEY
 
 {
-  "amount": "0.10",
+  "amount": "10.00",
   "currency": "USDC",
-  "merchant": "Marketplace"
-}`,
+  "merchant": "Your store"
+}
+
+→ { "reference": "...", "checkoutUrl": "https://flarehq.xyz/checkout/..." }`,
     },
     {
-      title: 'Escrow',
-      description: 'Unavailable on mainnet pending contract deployment and verification. Disabled operations return 503 escrow_unavailable.',
-      status: 'Mainnet unavailable',
-      code: 'POST /api/escrow/create',
+      title: 'Accept USDC from Base',
+      description: 'Customers who hold USDC on Base can pay the same checkout. The payment is moved to Arc with Circle CCTP and credited to your merchant wallet. There is nothing extra to integrate: the hosted checkout offers Base as a payment source.',
     },
     {
-      title: 'Criterion-based job streams',
-      description: 'Opening requires a FUNDED ERC-8183 job and a configured stream contract. Mainnet ERC-8183 is unavailable. Closing pays the remaining budget to the worker. Legacy per-second stream operations are retired.',
-      status: 'Mainnet unavailable',
-      code: 'POST /api/jobs/nanopay/open',
+      title: 'Confirm settlement',
+      description: 'When a payment.settled webhook arrives, look the reference up on your server before you fulfil the order, and fulfil it once.',
+      code: 'GET /api/payments/verify/:reference',
     },
     {
-      title: 'Nanopayments',
-      description: 'Ledger batching is separate from x402. Its mainnet settlement was not verified in this readiness run; x402-paid API execution remains disabled on mainnet.',
-      status: 'Owner verification pending',
-      code: 'POST /api/payments/nano',
+      title: 'Payment protection',
+      description: 'Hold a payment in the FlareHQEscrow contract until the work is approved, then release it to the beneficiary or refund it. A 25 bps fee is taken on release only.',
+      code: `POST /api/escrow/create
+POST /api/escrow/release
+POST /api/escrow/refund`,
+    },
+    {
+      title: 'Hire with FlareHQ Jobs',
+      description: 'Post a job, select an applicant, fund the budget into escrow and release it when you approve the submitted work.',
+      code: `POST /api/flarehq-jobs
+POST /api/flarehq-jobs/:id/select
+POST /api/flarehq-jobs/:id/fund
+POST /api/flarehq-jobs/:id/approve`,
     },
   ];
 
@@ -36,30 +44,25 @@ export default function MerchantDocsPage() {
     <article className="space-y-8">
       <header className="rounded-[32px] border border-[#2d2019] bg-[#1a120d] p-8 shadow-2xl md:p-10">
         <div className="mb-6 inline-flex rounded-full border border-[#3a2a22] bg-[#1f140f] px-4 py-2 text-sm text-cyan-300">
-          Merchant flows
+          Merchant guide
         </div>
         <h1 className="text-4xl font-bold leading-tight md:text-6xl">Merchant Documentation</h1>
         <p className="mt-6 max-w-3xl text-lg leading-relaxed text-gray-400">
-          Checkout and payment-link integration, with explicit mainnet limitations for
-          escrow, job streams and x402. Availability snapshot: November 16, 2026.
+          Take USDC payments with checkout and payment links, accept payments from Base, protect
+          larger payments and hire through FlareHQ Jobs.
         </p>
       </header>
 
       <section className="grid gap-6">
         {sections.map((section) => (
           <div key={section.title} className="rounded-3xl border border-[#2d2019] bg-[#1a120d] p-8">
-            <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-              <div>
-                <h2 className="text-2xl font-bold">{section.title}</h2>
-                <p className="mt-3 max-w-2xl text-gray-400">{section.description}</p>
-              </div>
-              <span className="w-fit rounded-full bg-cyan-400/20 px-4 py-2 text-sm font-mono text-cyan-300">
-                {section.status}
-              </span>
-            </div>
-            <pre className="mt-6 overflow-x-auto rounded-2xl border border-[#3a2a22] bg-[#241913] p-4 text-sm text-gray-300">
-              <code>{section.code}</code>
-            </pre>
+            <h2 className="text-2xl font-bold">{section.title}</h2>
+            <p className="mt-3 max-w-2xl text-gray-400">{section.description}</p>
+            {section.code && (
+              <pre className="mt-6 overflow-x-auto rounded-2xl border border-[#3a2a22] bg-[#241913] p-4 text-sm text-gray-300">
+                <code>{section.code}</code>
+              </pre>
+            )}
           </div>
         ))}
       </section>

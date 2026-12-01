@@ -54,7 +54,7 @@ test('enrolled consumer is prompted before POST and proof goes only in the heade
     const s = setup();
     await s.confirm();
     assert.equal(s.prompts.length, 1);
-    assert.equal(s.prompts[0].title, 'Confirm escrow delivery');
+    assert.equal(s.prompts[0].title, 'Confirm delivery');
     assert.deepEqual(s.calls.map(c => c.url), ['/api/consumer/security', '/api/escrow/release']);
     assert.equal(s.calls[0].init.cache, 'no-store');
     assert.equal(s.calls[1].init.headers['x-consumer-pin'], proof);

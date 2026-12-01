@@ -109,9 +109,9 @@ export default function EscrowPayPage() {
       .then((r) => r.json())
       .then((data) => {
         if (data.success) setDetails(data.escrow);
-        else setLoadError(data.error || 'Escrow request not found.');
+        else setLoadError(data.error || 'Payment request not found.');
       })
-      .catch(() => setLoadError('Could not load this escrow request.'));
+      .catch(() => setLoadError('Could not load this payment request.'));
   }, [reference]);
 
   const fundEscrow = useCallback(async () => {
@@ -143,7 +143,7 @@ export default function EscrowPayPage() {
 
       // ── Step 2/2: createEscrow from the outsider's own wallet ───────────
       setStep('create');
-      setStatusText('Step 2 of 2: confirm the escrow deposit in your wallet…');
+      setStatusText('Step 2 of 2: confirm the deposit in your wallet…');
       const onchainId = keccak256(toBytes(reference));
       const deadlineTimestamp = BigInt(Math.floor(new Date(details.deadline).getTime() / 1000));
       const hash = await writeContractAsync({
@@ -183,24 +183,24 @@ export default function EscrowPayPage() {
   };
 
   if (loadError) {
-    return <main style={page}><div style={card}><p style={{ fontWeight: 700 }}>Escrow request unavailable</p><p style={{ fontSize: 13, color: '#8A8275' }}>{loadError}</p></div></main>;
+    return <main style={page}><div style={card}><p style={{ fontWeight: 700 }}>Payment request unavailable</p><p style={{ fontSize: 13, color: '#8A8275' }}>{loadError}</p></div></main>;
   }
   if (!details) {
-    return <main style={page}><div style={card}><p style={{ fontSize: 13, color: '#8A8275' }}>Loading escrow request…</p></div></main>;
+    return <main style={page}><div style={card}><p style={{ fontSize: 13, color: '#8A8275' }}>Loading payment request…</p></div></main>;
   }
   if (details.funded) {
-    return <main style={page}><div style={card}><p style={{ fontWeight: 700 }}>✅ This escrow is already funded</p><p style={{ fontSize: 13, color: '#8A8275' }}>Reference {details.reference} is {details.status}.</p></div></main>;
+    return <main style={page}><div style={card}><p style={{ fontWeight: 700 }}>✅ This payment is already funded</p><p style={{ fontSize: 13, color: '#8A8275' }}>Reference {details.reference} is {details.status}.</p></div></main>;
   }
   if (details.expired) {
-    return <main style={page}><div style={card}><p style={{ fontWeight: 700 }}>This escrow request has expired</p><p style={{ fontSize: 13, color: '#8A8275' }}>It passed its deadline on {new Date(details.deadline).toLocaleString()}.</p></div></main>;
+    return <main style={page}><div style={card}><p style={{ fontWeight: 700 }}>This payment request has expired</p><p style={{ fontSize: 13, color: '#8A8275' }}>It passed its deadline on {new Date(details.deadline).toLocaleString()}.</p></div></main>;
   }
 
   return (
     <main style={page}>
       <div style={card}>
-        <p style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 2, fontFamily: 'monospace', color: '#8A8275', margin: '0 0 8px' }}>Escrow funding</p>
+        <p style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 2, fontFamily: 'monospace', color: '#8A8275', margin: '0 0 8px' }}>Protected payment</p>
         <h1 style={{ fontFamily: "'Fraunces', serif", fontSize: 22, fontWeight: 600, margin: '0 0 16px' }}>
-          Lock {details.amount} USDC in escrow
+          Hold {details.amount} USDC until delivery
         </h1>
         <div style={{ fontSize: 13, lineHeight: 1.7, color: '#1C1B19', marginBottom: 16 }}>
           <p style={{ margin: 0 }}><strong>Beneficiary:</strong> {details.beneficiarySCA.slice(0, 10)}…{details.beneficiarySCA.slice(-6)}</p>
@@ -212,7 +212,7 @@ export default function EscrowPayPage() {
 
         {step === 'done' ? (
           <div>
-            <p style={{ color: '#3F7A57', fontWeight: 700, fontSize: 14, margin: '0 0 8px' }}>✅ Escrow funded</p>
+            <p style={{ color: '#3F7A57', fontWeight: 700, fontSize: 14, margin: '0 0 8px' }}>✅ Payment funded</p>
             <p style={{ fontSize: 12, color: '#8A8275', margin: '0 0 8px' }}>Tx: {txHash?.slice(0, 18)}…</p>
             {explorerUrl && (
               <a href={explorerUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12, color: '#E8714A', fontWeight: 600 }}>
@@ -231,7 +231,7 @@ export default function EscrowPayPage() {
         ) : !isConnected ? (
           <div>
             <p style={{ fontSize: 12, color: '#8A8275', margin: '0 0 10px' }}>
-              Connect your own wallet to fund this escrow. You keep custody the whole time — FlareHQ never holds your keys.
+              Connect your own wallet to fund this payment. You keep custody the whole time — FlareHQ never holds your keys.
               {typeof window !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && !(window as any).ethereum
                 ? ' On mobile, open this page in your wallet app or use WalletConnect.'
                 : ''}
@@ -291,7 +291,7 @@ export default function EscrowPayPage() {
             </p>
             <div style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)', borderRadius: 10, padding: 10, marginBottom: 10, textAlign: 'center' }}>
               <p style={{ color: '#b45309', fontSize: 12, fontWeight: 700, margin: '0 0 4px' }}>Wrong network</p>
-              <p style={{ color: '#8A8275', fontSize: 11, margin: 0 }}>This escrow uses {arcName}. Switch your wallet to Arc to continue.</p>
+              <p style={{ color: '#8A8275', fontSize: 11, margin: 0 }}>This payment uses {arcName}. Switch your wallet to Arc to continue.</p>
             </div>
             <button
               onClick={async () => {
@@ -310,11 +310,11 @@ export default function EscrowPayPage() {
               Paying from <strong>{address ? `${address.slice(0, 10)}…${address.slice(-6)}` : 'wallet'}</strong> · {arcName} ✓ · <button onClick={() => disconnect()} style={{ border: 'none', background: 'none', color: '#E8714A', cursor: 'pointer', padding: 0, fontSize: 12 }}>disconnect</button>
             </p>
             <p style={{ fontSize: 12, color: '#8A8275', margin: '0 0 12px' }}>
-              Two wallet confirmations: an ERC-20 approve, then the on-chain escrow deposit — exactly like checkout.
+              Two wallet confirmations: an ERC-20 approve, then the on-chain deposit, the same as checkout.
             </p>
             <button onClick={fundEscrow} disabled={step !== 'connect'}
               style={{ width: '100%', padding: '12px 18px', borderRadius: 10, border: 'none', background: '#5C7A5C', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
-              {step === 'connect' ? `Fund ${details.amount} USDC escrow` : statusText || 'Working…'}
+              {step === 'connect' ? `Fund ${details.amount} USDC` : statusText || 'Working…'}
             </button>
           </div>
         )}

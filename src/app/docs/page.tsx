@@ -5,6 +5,7 @@ export default async function DocsPage() {
   // The build environment need not match the deployed server network.
   await connection();
   const network = getNetworkConfig();
+  const arcName = network.name === "mainnet" ? "Arc Mainnet" : "Arc Testnet";
   return (
     <main className="max-w-4xl mx-auto px-6 py-16 prose prose-invert prose-blue">
       <header className="mb-12 border-b border-zinc-800 pb-8">
@@ -12,38 +13,37 @@ export default async function DocsPage() {
           FlareHQ Documentation
         </h1>
         <p className="text-xl text-zinc-400">
-          Stablecoin Payment Infrastructure and Agentic Finance Layer on Arc.
+          USDC checkout, payment protection and FlareHQ Jobs on Arc.
         </p>
       </header>
 
       <section className="mb-12">
         <h2 className="text-2xl font-bold border-l-4 border-blue-500 pl-4">Overview</h2>
         <p>
-          FlareHQ is a full-stack stablecoin payment infrastructure platform built on the Arc
-          blockchain.
+          FlareHQ lets businesses take USDC payments on Arc, protect payments until work is
+          approved, and hire through FlareHQ Jobs.
         </p>
         <p>
           Checkout is non-custodial: the customer pays directly to the merchant wallet;
-          FlareHQ never holds checkout funds. A listed page or endpoint is not proof that
-          its mainnet execution is enabled or verified.
+          FlareHQ never holds checkout funds.
         </p>
       </section>
 
       <section className="mb-12">
         <h2 className="text-2xl font-bold border-l-4 border-blue-500 pl-4">
-          Mainnet availability — November 16, 2026
+          Products
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6 not-prose">
           {[
-            'Checkout links and embeds: authenticated production payment test pending',
-            'ERC-8004 identity and SCA wallets: distinct from ERC-8183 job availability',
-            'CCTP bridge: mainnet completion requires an owner-run funded test',
-            'Escrow: unavailable on mainnet pending deployment and verification',
-            'Job streams: unavailable without a FUNDED ERC-8183 job and stream contract; legacy per-second streams are retired',
-            'x402: disabled on mainnet pending end-to-end integration review',
-          ].map((feature, i) => (
+            'Checkout and payment links: hosted or embedded, paid straight to the merchant wallet',
+            'Pay from Base: customers pay an Arc checkout with USDC on Base, moved with Circle CCTP',
+            'Payment protection: funds held in FlareHQEscrow until released or refunded, 25 bps fee on release',
+            'FlareHQ Jobs: post, apply, select, fund, deliver and approve, with payment on approval',
+            'Wallet: send, receive and request USDC, and bridge USDC from Base to Arc',
+            'Dashboard: payments, transactions and analytics for merchants',
+          ].map((feature) => (
             <div
-              key={i}
+              key={feature}
               className="p-4 rounded-xl bg-zinc-900/50 border border-zinc-800 text-zinc-300 text-sm"
             >
               {feature}
@@ -59,9 +59,7 @@ export default async function DocsPage() {
             <tbody className="divide-y divide-zinc-800">
               <tr>
                 <td className="py-3 font-medium text-zinc-500 w-1/3">Network</td>
-                <td className="py-3 text-zinc-200">
-                  {network.name === "mainnet" ? "Arc Mainnet" : "Arc Testnet"}
-                </td>
+                <td className="py-3 text-zinc-200">{arcName}</td>
               </tr>
               <tr>
                 <td className="py-3 font-medium text-zinc-500">Chain ID</td>
@@ -97,10 +95,10 @@ export default async function DocsPage() {
               { l: 'Backend', t: 'Next.js API Routes' },
               { l: 'Database', t: 'PostgreSQL + Prisma' },
               { l: 'Blockchain', t: network.name === "mainnet" ? "Arc" : "Arc Testnet" },
-              { l: 'Payments', t: 'Circle Developer Platform' },
+              { l: 'Wallets and bridging', t: 'Circle Developer Platform, Circle CCTP' },
               { l: 'Contracts', t: 'Solidity 0.8.20' },
-            ].map((item, i) => (
-              <tr key={i}>
+            ].map((item) => (
+              <tr key={item.l}>
                 <td className="py-3 text-zinc-300 font-medium">{item.l}</td>
                 <td className="py-3 text-zinc-500">{item.t}</td>
               </tr>
@@ -112,10 +110,9 @@ export default async function DocsPage() {
       <section>
         <h2 className="text-2xl font-bold border-l-4 border-blue-500 pl-4">Why Arc</h2>
         <ul className="mt-6 space-y-2">
-          <li>USDC-native EVM network</li>
-          <li>Receipt and recipient-credit verification for settlement</li>
-          <li>Separate mainnet and testnet configuration; never send test funds to mainnet</li>
-          <li>CCTP source and destination configuration must be verified before bridging</li>
+          <li>USDC is the native gas asset, so fees are paid in the same currency as payments</li>
+          <li>Settlement is checked from the on-chain receipt and the recipient&apos;s credit</li>
+          <li>Circle CCTP connects Arc to USDC on Base</li>
         </ul>
       </section>
     </main>

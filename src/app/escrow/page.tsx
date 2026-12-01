@@ -188,7 +188,7 @@ export default function EscrowDashboard() {
         setError(json.error);
       }
     } catch {
-      if (requestId === listRequest.current) setError('Failed to load escrows.');
+      if (requestId === listRequest.current) setError('Failed to load protected payments.');
     } finally {
       if (requestId === listRequest.current) setLoading(false);
     }
@@ -208,7 +208,7 @@ export default function EscrowDashboard() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!wallet?.walletAddress || !wallet?.circleWalletId) {
-      setCreateError('Your account needs a Circle-managed payout wallet to create escrows. Set one up in Settings.');
+      setCreateError('Your account needs a Circle-managed payout wallet to protect payments. Set one up in Settings.');
       return;
     }
     if (!beneficiarySCA || !amount) {
@@ -239,7 +239,7 @@ export default function EscrowDashboard() {
       setShowCreate(false);
       await fetchEscrows();
     } catch (err: any) {
-      setCreateError(err.message || 'Could not create escrow.');
+      setCreateError(err.message || 'Could not create the protected payment.');
     } finally {
       setCreating(false);
     }
@@ -267,7 +267,7 @@ export default function EscrowDashboard() {
           }
           if (security.walletAddress.toLowerCase() === callerSCA.toLowerCase() && security.hasPin) {
             const entered = await requestPin({
-              title: 'Confirm escrow delivery',
+              title: 'Confirm delivery',
               description: 'Enter your payment PIN to confirm delivery. Funds release when both parties confirm.',
               confirmLabel: 'Confirm delivery',
             });
@@ -333,7 +333,7 @@ export default function EscrowDashboard() {
       await fetchEscrows();
       setSelected(data.escrow);
     } catch (err: any) {
-      setActionError(err.message || 'Could not reclaim escrow.');
+      setActionError(err.message || 'Could not reclaim the payment.');
     } finally {
       setActionLoading(false);
     }
@@ -399,7 +399,7 @@ export default function EscrowDashboard() {
             textTransform: 'uppercase',
           }}
         >
-          LOADING ESCROW LEDGER...
+          LOADING PAYMENTS...
         </p>
       </div>
     );
@@ -432,7 +432,7 @@ export default function EscrowDashboard() {
         }
       `}</style>
 
-      <DashboardSidebar active="Escrow" />
+      <DashboardSidebar active="Payment Protection" />
       {pinDialog}
 
       {/* Added minWidth: 0 to prevent flex children (like tables) from pushing the main container past the viewport */}
@@ -452,10 +452,10 @@ export default function EscrowDashboard() {
         >
           <div>
             <h1 style={{ fontSize: 22, fontWeight: 700, color: '#0f172a', margin: '0 0 4px 0' }}>
-              Escrow Management
+              Payment Protection
             </h1>
             <p style={{ fontSize: 13, color: '#64748b', margin: 0 }}>
-              Trustless USDC escrow on {arcName} via FlareHQEscrow contract
+              USDC held on {arcName} until delivery is confirmed
             </p>
           </div>
           <div className="header-actions" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -468,7 +468,7 @@ export default function EscrowDashboard() {
                   color: view === 'mine' ? '#0d7c5f' : '#64748b', boxShadow: view === 'mine' ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
                 }}
               >
-                My Escrows
+                My payments
               </button>
               <button
                 onClick={() => { setView('incoming'); setSelected(null); }}
@@ -483,7 +483,7 @@ export default function EscrowDashboard() {
             </div>
             {wallet?.walletProvider !== 'CIRCLE' && (
               <span style={{ fontSize: 11, color: '#d97706', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '5px 10px' }}>
-                Creating escrows needs a Circle-managed wallet — set one up in Settings
+                Protecting payments needs a Circle-managed wallet — set one up in Settings
               </span>
             )}
             <button
@@ -501,7 +501,7 @@ export default function EscrowDashboard() {
                 whiteSpace: 'nowrap',
               }}
             >
-              {showCreate ? '✕ Cancel' : '+ Create Escrow'}
+              {showCreate ? '✕ Cancel' : '+ Protect a payment'}
             </button>
           </div>
         </div>
@@ -510,10 +510,10 @@ export default function EscrowDashboard() {
         {view === 'incoming' && (
           <div style={{ background: 'rgba(13,124,95,0.08)', border: '1px solid rgba(13,124,95,0.25)', borderRadius: 12, padding: '14px 18px', marginBottom: 20 }}>
             <p style={{ fontSize: 13, fontWeight: 700, color: '#0d7c5f', margin: '0 0 4px' }}>
-              📥 Escrows where you (or one of your agents) are the beneficiary
+              📥 Payments held for you
             </p>
             <p style={{ fontSize: 12, color: '#64748b', margin: 0 }}>
-              Confirm delivery to release the funds to you. The escrow auto-releases once both parties confirm.
+              Confirm delivery to release the funds to you. The payment is released once both parties confirm.
             </p>
           </div>
         )}
@@ -530,7 +530,7 @@ export default function EscrowDashboard() {
             }}
           >
             <h3 style={{ fontSize: 14, fontWeight: 700, color: '#0f172a', margin: '0 0 4px' }}>
-              Create New Escrow
+              Protect a payment
             </h3>
             <p style={{ fontSize: 12, color: '#94a3b8', margin: '0 0 18px' }}>
               Funds lock from your wallet ({wallet?.walletAddress?.slice(0, 10)}...) until both parties confirm delivery.
@@ -569,7 +569,7 @@ export default function EscrowDashboard() {
                     cursor: creating ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  {creating ? 'Locking USDC on-chain...' : 'Lock Funds & Create Escrow'}
+                  {creating ? 'Locking USDC on-chain...' : 'Hold funds'}
                 </button>
               </div>
             </form>
@@ -588,7 +588,7 @@ export default function EscrowDashboard() {
             }}
           >
             {[
-              { label: 'Total Locked', value: `${fmtAmount(metrics.totalLocked)} USDC`, sub: `${metrics.active} active escrows`, color: '#0d7c5f', bg: '#f0fdf4', border: '#bbf7d0' },
+              { label: 'Total Locked', value: `${fmtAmount(metrics.totalLocked)} USDC`, sub: `${metrics.active} active`, color: '#0d7c5f', bg: '#f0fdf4', border: '#bbf7d0' },
               { label: 'Total Released', value: `${fmtAmount(metrics.totalReleased)} USDC`, sub: `${metrics.released} completed`, color: '#16a34a', bg: '#f0fdf4', border: '#bbf7d0' },
               { label: 'Disputed', value: metrics.disputed.toString(), sub: 'Pending admin review', color: '#d97706', bg: '#fffbeb', border: '#fde68a' },
               { label: 'Refunded', value: metrics.refunded.toString(), sub: 'Returned to depositor', color: '#64748b', bg: '#f8fafc', border: '#e2e8f0' },
@@ -622,11 +622,11 @@ export default function EscrowDashboard() {
             {escrows.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '48px 0' }}>
                 <p style={{ fontSize: 32, marginBottom: 12 }}>🔒</p>
-                <p style={{ color: '#94a3b8', fontSize: 14 }}>No escrows found.</p>
+                <p style={{ color: '#94a3b8', fontSize: 14 }}>No protected payments yet.</p>
                 <p style={{ color: '#cbd5e1', fontSize: 12, marginTop: 4 }}>
                   {view === 'incoming'
-                    ? 'No one has escrowed money to you (or your agents) yet. When they do, it appears here.'
-                    : 'Click "+ Create Escrow" above to lock your first payment.'}
+                    ? 'Nobody has held a payment for you yet. When they do, it appears here.'
+                    : 'Click "+ Protect a payment" above to hold your first payment.'}
                 </p>
               </div>
             ) : (
@@ -704,7 +704,7 @@ export default function EscrowDashboard() {
           {selected && (
             <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 16, padding: 24, alignSelf: 'start', boxSizing: 'border-box', width: '100%', }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
-                <h3 style={{ fontSize: 14, fontWeight: 700, color: '#0f172a', margin: 0 }}>Escrow Detail</h3>
+                <h3 style={{ fontSize: 14, fontWeight: 700, color: '#0f172a', margin: 0 }}>Payment details</h3>
                 <button onClick={() => setSelected(null)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 18 }}>✕</button>
               </div>
               {(() => {
@@ -764,7 +764,7 @@ export default function EscrowDashboard() {
                             disabled={actionLoading || selected.isExpired}
                             style={{ padding: '10px', borderRadius: 8, border: 'none', background: actionLoading ? '#94a3b8' : '#0d7c5f', color: '#fff', fontSize: 12, fontWeight: 700, cursor: actionLoading ? 'not-allowed' : 'pointer' }}
                           >
-                            {selected.isExpired ? 'Escrow expired — confirmation unavailable' : actionLoading ? 'Confirming on-chain...' : '✓ Confirm Delivery'}
+                            {selected.isExpired ? 'Payment expired — confirmation unavailable' : actionLoading ? 'Confirming on-chain...' : '✓ Confirm Delivery'}
                           </button>
 
                           {!showDisputeForm ? (
@@ -816,13 +816,13 @@ export default function EscrowDashboard() {
                           disabled={actionLoading}
                           style={{ padding: '10px', borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
                         >
-                          ⏰ Reclaim Expired Escrow
+                          ⏰ Reclaim expired payment
                         </button>
                       )}
                     </div>
                   ) : (
                     <p style={{ fontSize: 11, color: '#94a3b8', textAlign: 'center', margin: 0 }}>
-                      Only the depositor or beneficiary on this escrow can confirm delivery or raise a dispute.
+                      Only the depositor or beneficiary on this payment can confirm delivery or raise a dispute.
                     </p>
                   )
                 )}

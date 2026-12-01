@@ -6,6 +6,7 @@
 
 import React, { useState, useEffect } from "react";
 import DashboardSidebar from "@/components/DashboardSidebar";
+import { isFeatureEnabled } from "@/lib/config/publicFeatures";
 
 const API_KEY = process.env.NEXT_PUBLIC_DASHBOARD_API_KEY || "";
 
@@ -115,7 +116,7 @@ export default function AnalyticsPage() {
                 <div style={{ marginBottom: 28 }}>
                     <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>Analytics</h1>
                     <p style={{ color: "var(--text-secondary)", fontSize: 13, margin: 0 }}>
-                        Revenue, escrow, x402 marketplace, and agent activity — sourced directly from your real payment records.
+                        Revenue, payment links and protected payments, from your own payment records.
                     </p>
                 </div>
 
@@ -147,9 +148,9 @@ export default function AnalyticsPage() {
 
                         {/* ── Escrow ── */}
                         <div style={styles.sectionCard}>
-                            <h3 style={styles.sectionTitle}>Escrow</h3>
+                            <h3 style={styles.sectionTitle}>Payment Protection</h3>
                             <div style={styles.grid}>
-                                <StatCard label="Total Escrows" value={String(data.escrow.totalEscrows)} />
+                                <StatCard label="Protected Payments" value={String(data.escrow.totalEscrows)} />
                                 <StatCard label="Total Value Held" value={formatBuckets(data.escrow.valueByCurrency)} />
                                 {Object.entries(data.escrow.byStatus).map(([status, count]) => (
                                     <StatCard key={status} label={status} value={String(count)} />
@@ -158,23 +159,23 @@ export default function AnalyticsPage() {
                         </div>
 
                         {/* ── x402 Marketplace ── */}
-                        <div style={styles.sectionCard}>
+                        {isFeatureEnabled("x402") && <div style={styles.sectionCard}>
                             <h3 style={styles.sectionTitle}>x402 Marketplace</h3>
                             <div style={styles.grid}>
                                 <StatCard label="Listings" value={String(data.x402Marketplace.totalListings)} sub={`${data.x402Marketplace.publishedListings} published`} />
                                 <StatCard label="Total Requests" value={String(data.x402Marketplace.totalRequests)} />
                                 <StatCard label="Marketplace Revenue" value={formatBuckets(data.x402Marketplace.revenueByCurrency)} />
                             </div>
-                        </div>
+                        </div>}
 
                         {/* ── AI Agents ── */}
-                        <div style={styles.sectionCard}>
+                        {isFeatureEnabled("agents") && <div style={styles.sectionCard}>
                             <h3 style={styles.sectionTitle}>AI Agent Activity</h3>
                             <div style={styles.grid}>
                                 <StatCard label="Agent Payments" value={String(data.aiAgents.totalAgentPayments)} />
                                 <StatCard label="Agent Spend" value={formatBuckets(data.aiAgents.spendByCurrency)} />
                             </div>
-                        </div>
+                        </div>}
 
                         {/* ── Not tracked yet, shown honestly ── */}
                         <div style={styles.sectionCard}>

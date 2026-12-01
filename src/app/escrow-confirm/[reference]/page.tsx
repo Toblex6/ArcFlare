@@ -108,9 +108,9 @@ function EscrowConfirmation({ reference }: { reference: string }) {
       .then((data) => {
         if (cancelled) return;
         if (data.success) setDetails(data.escrow);
-        else setLoadError(data.error || 'Escrow not found.');
+        else setLoadError(data.error || 'Payment not found.');
       })
-      .catch(() => { if (!cancelled) setLoadError('Could not load this escrow. Please refresh.'); });
+      .catch(() => { if (!cancelled) setLoadError('Could not load this payment. Please refresh.'); });
     return () => { cancelled = true; };
   }, [reference]);
 
@@ -146,21 +146,21 @@ function EscrowConfirmation({ reference }: { reference: string }) {
     // The server independently proves its sender, contract, selector and id.
     if (!hash && (!address || !isBeneficiary)) {
       setStep('error');
-      setStatusText('This wallet is not the beneficiary of this escrow.');
+      setStatusText('This wallet is not the beneficiary of this payment.');
       return;
     }
     running.current = true;
     try {
-      if (!publicClient) throw new ConfirmationError('The escrow network is not ready. Please refresh.');
+      if (!publicClient) throw new ConfirmationError('The network is not ready. Please refresh.');
       setStep(hash ? 'recording' : 'confirm');
-      setStatusText('Checking the escrow network…');
+      setStatusText('Checking the network…');
       const firstChain = await publicClient.getChainId();
       const secondChain = await publicClient.getChainId();
-      if (firstChain !== activeChainId || secondChain !== activeChainId) throw new ConfirmationError('The escrow RPC network does not match the app. No transaction was sent.');
+      if (firstChain !== activeChainId || secondChain !== activeChainId) throw new ConfirmationError('The RPC network does not match the app. No transaction was sent.');
       if (!hash) {
-        if (details.reference !== reference || details.status !== 'ACTIVE' || !details.funded) throw new ConfirmationError('This escrow is not active and funded. Do not submit a confirmation.');
-        if (!isAddress(details.contractAddress) || !/^0x[a-fA-F0-9]{64}$/.test(details.contractEscrowId)) throw new ConfirmationError('The escrow contract details are invalid. Please refresh.');
-        setStatusText('Checking the on-chain escrow before requesting approval…');
+        if (details.reference !== reference || details.status !== 'ACTIVE' || !details.funded) throw new ConfirmationError('This payment is not active and funded. Do not submit a confirmation.');
+        if (!isAddress(details.contractAddress) || !/^0x[a-fA-F0-9]{64}$/.test(details.contractEscrowId)) throw new ConfirmationError('The payment contract details are invalid. Please refresh.');
+        setStatusText('Checking the payment on-chain before requesting approval…');
         const block = await publicClient.getBlock({ blockTag: 'latest' });
         const read = { address: details.contractAddress as `0x${string}`, abi: escrowStateAbi, args: [details.contractEscrowId as Hash], blockNumber: block.number } as const;
         const [state, settled, disputed] = await Promise.all([
@@ -168,17 +168,17 @@ function EscrowConfirmation({ reference }: { reference: string }) {
           publicClient.readContract({ ...read, functionName: 'settled' }),
           publicClient.readContract({ ...read, functionName: 'disputed' }),
         ]);
-        if (state.beneficiary.toLowerCase() !== details.beneficiarySCA.toLowerCase()) throw new ConfirmationError('On-chain beneficiary does not match this escrow. Do not submit a transaction.');
+        if (state.beneficiary.toLowerCase() !== details.beneficiarySCA.toLowerCase()) throw new ConfirmationError('On-chain beneficiary does not match this payment. Do not submit a transaction.');
         if (state.beneficiaryConfirmed) {
           const released = settled && state.depositorConfirmed;
           setDetails((prev) => prev ? { ...prev, beneficiaryConfirmed: true, depositorConfirmed: state.depositorConfirmed, status: released ? 'RELEASED' : prev.status } : prev);
-          setStatusText(`Your beneficiary confirmation is already on-chain. No new transaction was sent.${settled ? ' This escrow is already settled.' : disputed ? ' This escrow is now disputed.' : block.timestamp >= state.deadline ? ' The deadline has passed; do not confirm again.' : ' Waiting for the depositor to confirm.'}`);
+          setStatusText(`Your beneficiary confirmation is already on-chain. No new transaction was sent.${settled ? ' This payment is already settled.' : disputed ? ' This payment is now disputed.' : block.timestamp >= state.deadline ? ' The deadline has passed; do not confirm again.' : ' Waiting for the depositor to confirm.'}`);
           setStep('done');
           return;
         }
-        if (settled) throw new ConfirmationError('This escrow is already settled. Refresh its status; do not confirm again.');
-        if (disputed) throw new ConfirmationError('This escrow is disputed and cannot be confirmed.');
-        if (block.timestamp >= state.deadline) throw new ConfirmationError('This escrow has expired. The depositor can reclaim it.');
+        if (settled) throw new ConfirmationError('This payment is already settled. Refresh its status; do not confirm again.');
+        if (disputed) throw new ConfirmationError('This payment is disputed and cannot be confirmed.');
+        if (block.timestamp >= state.deadline) throw new ConfirmationError('This payment has expired. The depositor can reclaim it.');
         const net = await ensureArcNetwork({ chainId, switchChainAsync, chain: activeChain, getProvider: async () => connector?.getProvider() });
         if (!net.ok) throw new ConfirmationError(net.message);
         setStatusText('Confirm delivery in your wallet…');
@@ -218,7 +218,7 @@ function EscrowConfirmation({ reference }: { reference: string }) {
       if (!res.ok || !data.success) throw new ConfirmationError('The submitted transaction could not be recorded yet. Check its receipt and retry verification, not confirmation.');
       setExplorerUrl(data.explorerUrl || `${explorerTx(hash)}`);
       setStep('done');
-      setStatusText(data.released ? 'Both parties confirmed — escrow released.' : 'Delivery confirmed on-chain. Waiting for the depositor to confirm.');
+      setStatusText(data.released ? 'Both parties confirmed — payment released.' : 'Delivery confirmed on-chain. Waiting for the depositor to confirm.');
       setDetails((prev) => prev ? { ...prev, beneficiaryConfirmed: true, depositorConfirmed: Boolean(data.depositorConfirmed), status: data.released ? 'RELEASED' : prev.status } : prev);
     } catch (err: any) {
       setStep('error');
@@ -244,21 +244,21 @@ function EscrowConfirmation({ reference }: { reference: string }) {
   };
 
   if (loadError) {
-    return <main style={page}><div style={card}><p style={{ fontWeight: 700 }}>Escrow unavailable</p><p style={{ fontSize: 13, color: '#8A8275' }}>{loadError}</p></div></main>;
+    return <main style={page}><div style={card}><p style={{ fontWeight: 700 }}>Payment unavailable</p><p style={{ fontSize: 13, color: '#8A8275' }}>{loadError}</p></div></main>;
   }
   if (!details) {
-    return <main style={page}><div style={card}><p style={{ fontSize: 13, color: '#8A8275' }}>Loading escrow…</p></div></main>;
+    return <main style={page}><div style={card}><p style={{ fontSize: 13, color: '#8A8275' }}>Loading payment…</p></div></main>;
   }
   if (details.status !== 'ACTIVE') {
     const done = details.status === 'RELEASED';
     return (
       <main style={page}>
         <div style={card}>
-          <p style={{ fontWeight: 700 }}>{done ? '✅ Escrow released' : `Escrow is ${details.status}`}</p>
+          <p style={{ fontWeight: 700 }}>{done ? '✅ Payment released' : `Payment is ${details.status}`}</p>
           <p style={{ fontSize: 13, color: '#8A8275' }}>
             {done
               ? 'Both parties confirmed — the funds have been sent to the beneficiary.'
-              : 'This escrow is no longer active, so delivery can\'t be confirmed.'}
+              : 'This payment is no longer active, so delivery can\'t be confirmed.'}
           </p>
           <p style={{ fontSize: 12, color: '#8A8275', marginTop: 8 }}>Reference {details.reference}</p>
         </div>
@@ -266,13 +266,13 @@ function EscrowConfirmation({ reference }: { reference: string }) {
     );
   }
   if (details.expired) {
-    return <main style={page}><div style={card}><p style={{ fontWeight: 700 }}>This escrow has expired</p><p style={{ fontSize: 13, color: '#8A8275' }}>It passed its deadline on {new Date(details.deadline).toLocaleString()}. The depositor can reclaim the funds.</p></div></main>;
+    return <main style={page}><div style={card}><p style={{ fontWeight: 700 }}>This payment has expired</p><p style={{ fontSize: 13, color: '#8A8275' }}>It passed its deadline on {new Date(details.deadline).toLocaleString()}. The depositor can reclaim the funds.</p></div></main>;
   }
 
   return (
     <main style={page}>
       <div style={card}>
-        <p style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 2, fontFamily: 'monospace', color: '#8A8275', margin: '0 0 8px' }}>Escrow confirmation</p>
+        <p style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 2, fontFamily: 'monospace', color: '#8A8275', margin: '0 0 8px' }}>Confirm delivery</p>
         <h1 style={{ fontFamily: "'Fraunces', serif", fontSize: 22, fontWeight: 600, margin: '0 0 16px' }}>
           Confirm delivery of {details.amount} {details.currency}
         </h1>
@@ -284,7 +284,7 @@ function EscrowConfirmation({ reference }: { reference: string }) {
           <p style={{ margin: '8px 0 0', padding: '8px 10px', background: details.depositorConfirmed ? 'rgba(63,122,87,0.08)' : 'rgba(245,158,11,0.08)', borderRadius: 8, color: details.depositorConfirmed ? '#3F7A57' : '#b45309', fontSize: 12 }}>
             {details.depositorConfirmed
               ? '✓ The depositor has already confirmed — your confirmation completes the release.'
-              : '⏳ Waiting on the depositor too — the escrow auto-releases once both parties confirm.'}
+              : '⏳ Waiting on the depositor too — the payment is released once both parties confirm.'}
           </p>
         </div>
 
@@ -361,7 +361,7 @@ function EscrowConfirmation({ reference }: { reference: string }) {
         ) : !isBeneficiary ? (
           <div>
             <p style={{ fontSize: 12, color: '#C0563A', margin: '0 0 10px' }}>
-              <strong>Wrong wallet.</strong> Connected {address?.slice(0, 6)}...{address?.slice(-4)} is not the beneficiary of this escrow
+              <strong>Wrong wallet.</strong> Connected {address?.slice(0, 6)}...{address?.slice(-4)} is not the beneficiary of this payment
               ({details.beneficiarySCA.slice(0, 6)}...{details.beneficiarySCA.slice(-4)}).
             </p>
             <button onClick={() => disconnect()} style={{ width: '100%', padding: '12px 18px', borderRadius: 10, border: '1px solid #C0563A', background: '#fff', color: '#C0563A', fontWeight: 700, cursor: 'pointer' }}>
@@ -375,7 +375,7 @@ function EscrowConfirmation({ reference }: { reference: string }) {
             </p>
             <div style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)', borderRadius: 10, padding: 10, marginBottom: 10, textAlign: 'center' }}>
               <p style={{ color: '#b45309', fontSize: 12, fontWeight: 700, margin: '0 0 4px' }}>Wrong network</p>
-              <p style={{ color: '#8A8275', fontSize: 11, margin: 0 }}>This escrow uses {arcName}. Switch your wallet to Arc to continue.</p>
+              <p style={{ color: '#8A8275', fontSize: 11, margin: 0 }}>This payment uses {arcName}. Switch your wallet to Arc to continue.</p>
             </div>
             <button
               onClick={async () => {

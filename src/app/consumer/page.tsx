@@ -28,6 +28,7 @@ import { FlowSwapView } from "@/components/swap/FlowSwapView";
 import ExternalBridge from "@/components/bridge/ExternalBridge";
 import { signingModelForWallet } from "@/lib/wallet/signingModel";
 import { paymentStatusLabel } from "@/src/lib/payments/statusDisplay";
+import { isFeatureEnabled, type FeatureId } from "@/lib/config/publicFeatures";
 
 type View = "onboarding" | "home" | "send" | "save" | "request" | "payroll-chat" | "crosschain" | "discover" | "swap";
 
@@ -74,7 +75,20 @@ interface ActionResult {
   explorerUrl?: string;
 }
 
-const NAV_ITEMS: { id: View; label: string; icon: string }[] = [
+// Views owned by an optional feature (src/lib/config/publicFeatures.ts).
+// Hidden features drop out of the nav, the action grid and deep links.
+const VIEW_FEATURE: Partial<Record<View, FeatureId>> = {
+  save: "scheduled-payments",
+  swap: "swap",
+  "payroll-chat": "payroll",
+  discover: "agents",
+};
+const isViewVisible = (v: View) => {
+  const feature = VIEW_FEATURE[v];
+  return !feature || isFeatureEnabled(feature);
+};
+
+const NAV_ITEMS: { id: View; label: string; icon: string }[] = ([
   { id: "home", label: "Home", icon: "🏠" },
   { id: "send", label: "Send", icon: "💸" },
   { id: "save", label: "Save", icon: "🐷" },
@@ -82,7 +96,7 @@ const NAV_ITEMS: { id: View; label: string; icon: string }[] = [
   { id: "crosschain", label: "Bridge", icon: "🌉" },
   { id: "swap", label: "Swap", icon: "🔄" },
   { id: "payroll-chat", label: "Payroll", icon: "💼" },
-];
+] as { id: View; label: string; icon: string }[]).filter((item) => isViewVisible(item.id));
 
 // A saving plan = a scheduled self-transfer (payer == receiver). Rows the
 // caller controls that pay OTHER people (e.g. payroll schedules) are not
@@ -356,7 +370,7 @@ function ConsumerAppInner() {
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("view");
     const valid: View[] = ["home", "discover", "send", "save", "request", "crosschain", "swap"];
-    if (requested && valid.includes(requested as View)) {
+    if (requested && valid.includes(requested as View) && isViewVisible(requested as View)) {
       initialViewRef.current = requested as View;
     }
   }, []);
@@ -1081,6 +1095,7 @@ function ConsumerAppInner() {
 
   const goTo = (v: View) => {
     resetActionState();
+    if (!isViewVisible(v)) return;
     if (v === "payroll-chat") {
       router.push("/payroll-chat");
       return;
@@ -1887,19 +1902,21 @@ function ConsumerAppInner() {
             <section style={styles.actionsGrid} className="flow-actions-grid">
               <a href="/escrow?view=incoming" style={{ ...styles.actionCard, textDecoration: "none", color: "inherit" }}>
                 <span style={styles.actionIconBadge}><span style={styles.actionIcon}>🔒</span></span>
-                <span style={styles.actionLabel}>Incoming escrow</span>
-                <span style={styles.actionSub}>View escrow sent to you and confirm delivery</span>
+                <span style={styles.actionLabel}>Protected payments</span>
+                <span style={styles.actionSub}>Payments held for you until you confirm delivery</span>
               </a>
               <button style={styles.actionCard} onClick={() => goTo("send")}>
                 <span style={styles.actionIconBadge}><span style={styles.actionIcon}>💸</span></span>
                 <span style={styles.actionLabel}>Send money</span>
                 <span style={styles.actionSub}>Pay anyone instantly</span>
               </button>
+              {isViewVisible("save") && (
               <button style={styles.actionCard} onClick={() => goTo("save")}>
                 <span style={styles.actionIconBadge}><span style={styles.actionIcon}>🐷</span></span>
                 <span style={styles.actionLabel}>Save automatically</span>
                 <span style={styles.actionSub}>Set money aside on a schedule</span>
               </button>
+              )}
               <button style={styles.actionCard} onClick={() => goTo("request")}>
                 <span style={styles.actionIconBadge}><span style={styles.actionIcon}>📥</span></span>
                 <span style={styles.actionLabel}>Request payment</span>
@@ -1910,16 +1927,20 @@ function ConsumerAppInner() {
                 <span style={styles.actionLabel}>Bridge to Arc</span>
                 <span style={styles.actionSub}>Move USDC into Arc</span>
               </button>
+              {isViewVisible("swap") && (
               <button style={styles.actionCard} onClick={() => goTo("swap")}>
                 <span style={styles.actionIconBadge}><span style={styles.actionIcon}>🔄</span></span>
                 <span style={styles.actionLabel}>Swap tokens</span>
                 <span style={styles.actionSub}>Swap USDC, EURC, and cirBTC on Arc</span>
               </button>
+              )}
+              {isViewVisible("payroll-chat") && (
               <button style={styles.actionCard} onClick={() => goTo("payroll-chat")}>
                 <span style={styles.actionIconBadge}><span style={styles.actionIcon}>💬</span></span>
                 <span style={styles.actionLabel}>Payroll Chat</span>
                 <span style={styles.actionSub}>Manage payroll with natural language</span>
               </button>
+              )}
             </section>
 
             {isTestnet && (

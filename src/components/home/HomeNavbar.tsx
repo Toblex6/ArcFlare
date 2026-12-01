@@ -4,25 +4,25 @@ import { useEffect, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import ThemeToggle from '@/src/components/ThemeToggle';
+import { isFeatureEnabled, isHrefHidden } from '@/lib/config/publicFeatures';
 
-// Product routes a visitor can move between directly — Home → Get started →
-// Individual / Business → Marketplace. Section anchors below are in-page
-// scroll targets for this page's own composition.
+// Product routes a visitor can move between directly. Hidden features
+// (src/lib/config/publicFeatures.ts) drop out. Section anchors below are
+// in-page scroll targets for this page's own composition.
 const ROUTES: { href: string; label: string }[] = [
   { href: '/marketplace', label: 'Marketplace' },
+  { href: '/flarehq-jobs', label: 'Jobs' },
   { href: '/consumer', label: 'Individual app' },
-];
+].filter(({ href }) => !isHrefHidden(href));
 
 // Section anchors rendered on this page (src/app/page.tsx composition).
 // These are intentional scroll targets, not routes — the navbar smooth-scrolls
-// to them and highlights whichever section is currently in view. Converting
-// them into real routes is a bigger scope change and is deliberately NOT done
-// here (flagged for Track B instead).
+// to them and highlights whichever section is currently in view.
 const SECTIONS: { id: string; label: string }[] = [
-  { id: 'system', label: 'System' },
+  { id: 'system', label: 'How it works' },
   { id: 'personas', label: "Who it's for" },
   { id: 'products', label: 'Products' },
-  { id: 'agents', label: 'Agents' },
+  ...(isFeatureEnabled('agents') ? [{ id: 'agents', label: 'Agents' }] : []),
   { id: 'developers', label: 'Developers' },
 ];
 
@@ -44,8 +44,7 @@ export default function HomeNavbar() {
       // Scroll-spy: the active section is the last one whose top has crossed
       // the navbar line. A plain top-of-viewport sweep (rather than
       // IntersectionObserver) stays stable with the homepage's very uneven
-      // section heights (AgentRail is a 300vh sticky rail) and is cheap
-      // enough for 5 elements.
+      // section heights and is cheap enough for a handful of elements.
       const line = 120; // navbar height + breathing room
       let current: string | null = null;
       for (const { id } of SECTIONS) {
@@ -159,12 +158,11 @@ export default function HomeNavbar() {
       />
       {open && (
         <div id="home-menu" className="lg:hidden border-t border-[var(--border)] bg-[var(--background)]/95 backdrop-blur-xl px-4 py-4 flex flex-col gap-1 text-base font-medium">
-          <Link href="/marketplace" onClick={() => setOpen(false)} className="p-2.5 rounded-xl hover:bg-[var(--surface-secondary)] transition">
-            Marketplace
-          </Link>
-          <Link href="/consumer" onClick={() => setOpen(false)} className="p-2.5 rounded-xl hover:bg-[var(--surface-secondary)] transition">
-            Individual app
-          </Link>
+          {ROUTES.map(({ href, label }) => (
+            <Link key={href} href={href} onClick={() => setOpen(false)} className="p-2.5 rounded-xl hover:bg-[var(--surface-secondary)] transition">
+              {label}
+            </Link>
+          ))}
           {SECTIONS.map(({ id, label }) => (
             <a
               key={id}

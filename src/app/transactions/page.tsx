@@ -73,16 +73,16 @@ export default function TransactionsPage() {
           Transactions
         </h1>
         <p className="text-slate-500 text-xs md:text-sm mb-6">
-          All inbound agent settlement streams
+          Payments received by your business
         </p>
 
         <div className="bg-white border border-slate-200 rounded-2xl md:rounded-3xl p-4 md:p-6 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
             <h3 className="text-sm md:text-base font-bold tracking-wide uppercase font-mono text-slate-800">
-              Inbound Agent Settlement Streams
+              Incoming payments
             </h3>
             <span className="self-start sm:self-auto text-[11px] md:text-xs text-cyan-600 font-mono bg-cyan-50 px-3 py-1 rounded-lg border border-cyan-100">
-              Prisma Database Synchronization
+              USDC · EURC
             </span>
           </div>
 

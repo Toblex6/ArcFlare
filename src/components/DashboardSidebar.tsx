@@ -11,6 +11,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useEffect, useState, type JSX } from 'react';
 import { useRouter } from 'next/navigation';
+import { isHrefHidden } from '@/lib/config/publicFeatures';
 
 interface NavItem {
     label: string;
@@ -39,11 +40,17 @@ const BASE_SECTIONS: NavSection[] = [
         group: 'PAYMENTS',
         items: [
             { label: 'Transactions', href: '/transactions' },
-            { label: 'Escrow', href: '/escrow' },
+            { label: 'Payment Protection', href: '/escrow' },
             { label: 'Nanopayments', href: '/nano' },
             // Streams is intentionally NOT navigable. /streams, its API routes
             // and the deployed ArcFlareStream contract still exist; only the
             // nav entry is removed. Do not re-add it without a product call.
+        ],
+    },
+    {
+        group: 'WORK',
+        items: [
+            { label: 'Jobs', href: '/flarehq-jobs' },
         ],
     },
     {
@@ -60,18 +67,25 @@ const BASE_SECTIONS: NavSection[] = [
             { label: 'Marketplace', href: '/marketplace' },
             { label: 'Agent Brain', href: '/agent-brain' },
             { label: 'Agents', href: '/agents' },
-            { label: 'Jobs', href: '/flarehq-jobs' },
             { label: 'AI Assistant', href: '/merchant/assistant' },
         ],
     },
 
 ];
 
+// Hidden features (src/lib/config/publicFeatures.ts) drop out of the nav, and
+// a group with nothing left drops out with them.
+function visibleSections(sections: NavSection[]): NavSection[] {
+    return sections
+        .map((section) => ({ ...section, items: section.items.filter((item) => item.external || !isHrefHidden(item.href)) }))
+        .filter((section) => section.items.length > 0);
+}
+
 const ICONS: Record<string, JSX.Element> = {
     Dashboard: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg>,
     Analytics: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M3 3v18h18" /><path d="M7 16l4-6 4 3 5-8" /></svg>,
     Transactions: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>,
-    Escrow: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2" /><line x1="12" y1="18" x2="12.01" y2="18" /></svg>,
+    'Payment Protection': <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6l8-4z" /><path d="M9 12l2 2 4-4" /></svg>,
     Nanopayments: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M8 12h8" /><path d="M12 8v8" /></svg>,
     Marketplace: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M3 9l1.5-5h15L21 9" /><path d="M3 9h18v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9z" /><path d="M9 13a3 3 0 0 0 6 0" /></svg>,
     'Agent Brain': <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 8v8M8 12h8" /></svg>,
@@ -95,13 +109,14 @@ export default function DashboardSidebar({ active }: { active: string }) {
     const [incomingCount, setIncomingCount] = useState(0);
     // Keep the faucet testnet-only; no network-mode badge in the sidebar.
     const { isTestnet: IS_TESTNET } = useNetwork();
+    const PUBLIC_SECTIONS = visibleSections(BASE_SECTIONS);
     const SECTIONS: NavSection[] = IS_TESTNET
         ? [
-            BASE_SECTIONS[0]!,
+            PUBLIC_SECTIONS[0]!,
             { group: 'FAUCET', items: [{ label: 'Get Test Tokens', href: 'https://faucet.circle.com/', external: true }] },
-            ...BASE_SECTIONS.slice(1),
+            ...PUBLIC_SECTIONS.slice(1),
         ]
-        : BASE_SECTIONS;
+        : PUBLIC_SECTIONS;
 
     useEffect(() => {
         try { setCollapsed(localStorage.getItem('flarehq.sidebar.collapsed') === 'true'); } catch { /* optional preference */ }
@@ -277,9 +292,9 @@ export default function DashboardSidebar({ active }: { active: string }) {
                                     >
                                         {ICONS[item.label]}
                                         {!compact && <span>{item.label}</span>}
-                                        {!compact && item.label === 'Escrow' && incomingCount > 0 && (
+                                        {!compact && item.label === 'Payment Protection' && incomingCount > 0 && (
                                             <span
-                                                title={`${incomingCount} incoming escrow${incomingCount === 1 ? '' : 's'} awaiting your confirmation`}
+                                                title={`${incomingCount} incoming protected payment${incomingCount === 1 ? '' : 's'} awaiting your confirmation`}
                                                 style={{
                                                     marginLeft: 'auto', minWidth: 18, height: 18, padding: '0 5px',
                                                     borderRadius: 9, background: '#0d7c5f', color: '#fff',

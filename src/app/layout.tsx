@@ -3,8 +3,8 @@ import './globals.css';
 import Providers from './providers';
 
 export const metadata: Metadata = {
-  title: 'FlareHQ | Agentic Stablecoin Infrastructure',
-  description: 'Stablecoin payment infrastructure and agentic finance layer on Arc.',
+  title: 'FlareHQ | USDC payments on Arc',
+  description: 'USDC checkout, payment protection and FlareHQ Jobs on Arc. Customers pay merchants directly, on Arc or from Base.',
   // FlareHQ brand icon (NOT the Next.js default): the production tab icon
   // resolves to the FlareHQ logo served from /public. Both the file-convention
   // src/app/favicon.ico and these explicit links point at FlareHQ assets.
