@@ -8,6 +8,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import PaymentStatusBadge from '../src/components/PaymentStatusBadge.tsx';
+import { isFeatureEnabled, isHrefHidden } from '../src/lib/config/publicFeatures.ts';
 import {
   countPaymentStatuses,
   paymentStatusCategory,
@@ -81,7 +82,7 @@ const dashboardStates = {
   metrics: { totalVolume: 0.01, volumeByCurrency: { USDC: 0.01, EURC: 0 }, successRate: 20, totalTransactions: 5 },
 };
 const dashboardDeps = {
-  DashboardSidebar: () => null, Image, PaymentStatusBadge, countPaymentStatuses,
+  DashboardSidebar: () => null, Image, PaymentStatusBadge, countPaymentStatuses, isFeatureEnabled,
   displayChain: (chain) => chain,
   AreaChart: chart, ResponsiveContainer: plain,
   Area: () => null, XAxis: () => null, YAxis: () => null,
@@ -96,7 +97,7 @@ const renderTransactions = (rows) => renderToStaticMarkup(React.createElement(
   }),
 ));
 const sidebar = (states, writes = []) => componentForRender('src/components/DashboardSidebar.tsx', states, {
-  Image, Link, useNetwork: () => ({ label: 'Arc', isTestnet: false }),
+  Image, Link, isHrefHidden, useNetwork: () => ({ label: 'Arc', isTestnet: false }),
 }, writes);
 
 for (const [category, codes] of Object.entries({

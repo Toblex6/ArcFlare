@@ -183,7 +183,7 @@ export default function FlareHQJobsPage() {
     <DashboardSidebar active="Jobs" />
     <main className={styles.main}>
       <header className={styles.header}><div><h1>FlareHQ Jobs</h1>
-        <p>Post work, choose a provider, and manage delivery and escrow in one place.</p></div>
+        <p>Post work, choose a provider, and manage delivery and payment in one place.</p></div>
         <button className={styles.secondary} disabled={busy || loading || !!walletAction} onClick={refresh}>↻ Refresh</button>
       </header>
       <section className={styles.identity} aria-label="Job wallet">
@@ -233,7 +233,7 @@ export default function FlareHQJobsPage() {
           <label>Title<input required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What needs to be done?" /></label>
           <label>Describe the work<textarea required maxLength={10000} rows={5} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Scope, requirements, and what a successful delivery looks like" /></label>
           <label>Budget in USDC<input required inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="e.g. 0.05" /></label>
-          <p className={styles.muted}>{budgetPreview ? `Will be posted as ${budgetPreview} USDC. No funds move until you fund escrow.` : 'Enter a positive USDC amount with up to 6 decimals.'}</p>
+          <p className={styles.muted}>{budgetPreview ? `Will be posted as ${budgetPreview} USDC. No funds move until you fund the job.` : 'Enter a positive USDC amount with up to 6 decimals.'}</p>
           <button className={styles.primary} disabled={disabled || !budgetPreview || !description.trim()}>{busy ? 'Posting…' : 'Post Job'}</button>
         </form>
       </section>}
@@ -276,20 +276,20 @@ export default function FlareHQJobsPage() {
             </div>)}
           </div>}
 
-          {selected.status === 'SELECTED' && isClient && <div className={styles.inset}><p>You pay {selected.budgetUSDC} USDC into escrow plus network fees. Release pays the provider less the 0.25% release fee.</p><button className={styles.primary} disabled={disabled} onClick={() => act(`/api/flarehq-jobs/${selected.id}/fund`, {})}>Fund with FlareHQEscrow</button></div>}
+          {selected.status === 'SELECTED' && isClient && <div className={styles.inset}><p>You pay {selected.budgetUSDC} USDC, held until you approve, plus network fees. Release pays the provider less the 0.25% release fee.</p><button className={styles.primary} disabled={disabled} onClick={() => act(`/api/flarehq-jobs/${selected.id}/fund`, {})}>Fund with FlareHQEscrow</button></div>}
           {selected.status === 'FUNDED' && isProvider && <div className={styles.form}><label>Deliverable or evidence<textarea rows={5} maxLength={50000} value={deliverable} onChange={(e) => setDeliverable(e.target.value)} /></label><button className={styles.primary} disabled={disabled || !deliverable.trim()} onClick={() => act(`/api/flarehq-jobs/${selected.id}/submit`, { deliverable })}>Submit work</button></div>}
-          {selected.status === 'SUBMITTED' && (isClient || isProvider) && <div className={styles.inset}><p>Client approval and provider acceptance both confirm escrow delivery. The second confirmation releases payment; each party pays its network execution fee.</p>
+          {selected.status === 'SUBMITTED' && (isClient || isProvider) && <div className={styles.inset}><p>Client approval and provider acceptance both confirm delivery. The second confirmation releases payment; each party pays its network execution fee.</p>
             {isClient && <button className={styles.primary} disabled={disabled} onClick={() => act(`/api/flarehq-jobs/${selected.id}/approve`, {})}>Approve submission</button>}
             {isProvider && <button className={styles.primary} disabled={disabled} onClick={() => act(`/api/flarehq-jobs/${selected.id}/release`, {})}>Accept release</button>}
           </div>}
-          {['FUNDED', 'SUBMITTED'].includes(selected.status) && (isClient || isProvider) && <details className={styles.inset}><summary>Dispute or expired-escrow refund</summary>
+          {['FUNDED', 'SUBMITTED'].includes(selected.status) && (isClient || isProvider) && <details className={styles.inset}><summary>Dispute or refund after the deadline</summary>
             <div className={styles.form}><label>Dispute reason<textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} /></label><button className={styles.secondary} disabled={disabled || !reason.trim()} onClick={() => act(`/api/flarehq-jobs/${selected.id}/dispute`, { callerAddress: actor?.address, reason })}>Open dispute</button>
-              {isClient && <><p className={styles.muted}>Refund is available only after the escrow deadline, and never during a dispute.</p><button className={styles.secondary} disabled={disabled} onClick={() => act(`/api/flarehq-jobs/${selected.id}/refund`, {})}>Refund after expiry</button></>}
+              {isClient && <><p className={styles.muted}>Refund is available only after the job deadline, and never during a dispute.</p><button className={styles.secondary} disabled={disabled} onClick={() => act(`/api/flarehq-jobs/${selected.id}/refund`, {})}>Refund after expiry</button></>}
             </div></details>}
           {view.role === 'visitor' && selected.status !== 'OPEN' && <p className={styles.muted}>Only the client and selected provider can manage this job.</p>}
         </section> : <section className={styles.card}><p className={styles.muted}>Choose a job from the board or look it up by number.</p></section>}
       </>}
-      <footer className={styles.footer}>Funds are held in escrow on-chain; FlareHQ never holds them.</footer>
+      <footer className={styles.footer}>Funds are held on-chain until the client approves; FlareHQ never holds them.</footer>
     </main>
     {dialog}
   </div>;

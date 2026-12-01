@@ -1,4 +1,4 @@
-// src/app/page.tsx — FlareHQ homepage: 7 sections, system-led, no oversell.
+// src/app/page.tsx — FlareHQ homepage.
 import HomeNavbar from '@/src/components/home/HomeNavbar';
 import Hero from '@/src/components/home/Hero';
 import SystemFlow from '@/src/components/home/SystemFlow';
@@ -7,6 +7,7 @@ import ProductGrid from '@/src/components/home/ProductGrid';
 import AgentRail from '@/src/components/home/AgentRail';
 import DevSplit from '@/src/components/home/DevSplit';
 import ClosingCTA from '@/src/components/home/ClosingCTA';
+import { isFeatureEnabled } from '@/lib/config/publicFeatures';
 
 export default function HomePage() {
   return (
@@ -16,7 +17,7 @@ export default function HomePage() {
       <SystemFlow />
       <PersonaTabs />
       <ProductGrid />
-      <AgentRail />
+      {isFeatureEnabled('agents') && <AgentRail />}
       <DevSplit />
       <ClosingCTA />
     </main>

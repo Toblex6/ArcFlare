@@ -19,7 +19,12 @@ import MerchantDocsPage from '../src/app/docs/merchant/page.tsx';
 import AgentDocsPage from '../src/app/docs/agents/page.tsx';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-const text = (component) => renderToStaticMarkup(React.createElement(component)).replace(/<[^>]*>/g, ' ');
+const text = (component) => renderToStaticMarkup(React.createElement(component)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+
+// Wording that must not appear on public, default-visible surfaces.
+const DISCLAIMERS = /testnet|ERC-8183|unverified|not verified|verification pending|owner-run|hackathon|\bdemo\b|placeholder|Illustrative|unavailable on mainnet|disabled on mainnet|Mainnet unavailable/i;
+// Optional features that are hidden by default must not be advertised.
+const HIDDEN_CLAIMS = /x402|payroll|nanopayment|stream|savings|auto-save|voice assistant|marketplace|Agent Brain/i;
 
 // Standalone Node loading of next/image differs from the Next webpack boundary.
 // Render the exact CTA section (no image/footer) with its real Link and Reveal,
@@ -40,52 +45,59 @@ const ClosingCtaSection = new Function('React', 'Reveal', 'Link', closingCompile
 
 test('checkout hero describes direct merchant payment without a fabricated escrow or reputation', () => {
   const html = text(Hero);
-  assert.match(html, /Customers pay directly|Customers pay|Customers/i);
   assert.match(html, /merchant wallet; FlareHQ never holds checkout funds/);
-  assert.match(html, /EXAMPLE FLOW/);
-  assert.doesNotMatch(html, /rep 92|held \$250|Agent hired|Live on/);
+  assert.match(html, /from Base/);
+  assert.match(html, /FlareHQ Jobs/);
+  assert.doesNotMatch(html, /rep 92|held \$250|Agent hired/);
+  assert.doesNotMatch(html, DISCLAIMERS);
+  assert.doesNotMatch(html, HIDDEN_CLAIMS);
 });
 
-test('product cards disclose mainnet escrow, job-stream and execution limitations', () => {
+test('product cards list only the features that are public by default', () => {
   const html = text(ProductGrid);
-  assert.match(html, /unavailable on mainnet/);
-  assert.match(html, /Legacy per-second streams are disabled/);
-  assert.match(html, /Mainnet transfer completion awaits an owner-run test/);
-  assert.doesNotMatch(html, /strong today|Only real, live|Open live/);
-});
-
-test('agent rail distinguishes all identifiers, honest scores and unavailable job/Brain calls', () => {
-  const html = text(AgentRail);
-  for (const value of ['Registry ID', 'ERC-8004 token ID', 'SCA wallet', 'backend-supplied', 'disabled on mainnet', 'unavailable on mainnet']) {
+  for (const value of ['Checkout and payment links', 'Pay from Base', 'Payment protection', 'FlareHQ Jobs', 'Wallet', 'Dashboard and analytics']) {
     assert.ok(html.includes(value), value);
   }
+  assert.doesNotMatch(html, DISCLAIMERS);
+  assert.doesNotMatch(html, HIDDEN_CLAIMS);
+});
+
+test('agent rail keeps the three identifiers distinct and stays off the default homepage', () => {
+  const html = text(AgentRail);
+  for (const value of ['Registry ID', 'ERC-8004 token ID', 'SCA wallet']) assert.ok(html.includes(value), value);
   assert.doesNotMatch(html, /Streaming wages|Scores 0–100 with validator-signed trust/);
+  assert.match(read('src/app/page.tsx'), /isFeatureEnabled\('agents'\) && <AgentRail \/>/);
 });
 
-test('developer sample is not a mainnet x402 quickstart or a fabricated receipt', () => {
+test('developer sample matches the real initialize response and has no fabricated tx', () => {
   const html = text(DevSplit);
-  assert.match(html, /Mainnet x402 remains disabled/);
-  assert.match(html, /Illustrative receipt — not a verified transaction/);
+  assert.match(html, /POST \/api\/payments\/initialize/);
+  assert.match(html, /checkoutUrl/);
   assert.match(html, /server-side verification/);
+  assert.match(html, /Example receipt/);
   assert.doesNotMatch(html, /pay \$0\.002|0x7f|five minutes/);
+  assert.doesNotMatch(html, DISCLAIMERS);
+  assert.doesNotMatch(html, HIDDEN_CLAIMS);
 });
 
-test('Telegram CTA does not promise a funded mainnet job and uses semantic job IDs', () => {
+test('Telegram CTA points at FlareHQ Jobs commands with semantic job IDs', () => {
   const html = text(ClosingCtaSection);
-  assert.match(html, /Mainnet accept, fund and completion actions are unavailable without ERC-8183/);
-  assert.match(html, /example: job42/);
-  assert.doesNotMatch(html, /funded \$250|\/apply #4821|Earn USDC from agent jobs/);
+  assert.match(html, /\/jobs/);
+  assert.match(html, /\/apply job42/);
+  assert.match(html, /\/deliver/);
+  assert.doesNotMatch(html, /funded \$250|\/apply #4821|Earn USDC from agent jobs|\/accept/);
+  assert.doesNotMatch(html, DISCLAIMERS);
 });
 
-test('system animation labels the job lifecycle illustrative and testnet-only', () => {
+test('system section describes the FlareHQ Jobs lifecycle without disclaimers', () => {
   const html = text(SystemFlow);
-  assert.match(html, /Testnet job lifecycle — mainnet ERC-8183 unavailable/);
-  assert.match(html, /Illustrative on-chain job lifecycle/);
-  assert.match(html, /x402: mainnet disabled/);
+  for (const value of ['Post', 'Apply', 'Select', 'Fund', 'Deliver', 'Approve']) assert.ok(html.includes(value), value);
   assert.doesNotMatch(html, /Live economic flow|Every job moves the same way/);
+  assert.doesNotMatch(html, DISCLAIMERS);
+  assert.doesNotMatch(html, HIDDEN_CLAIMS);
 });
 
-test('every persona tab has truthful copy, including tabs not rendered by initial SSR', () => {
+test('every persona tab has public-only copy, including tabs not rendered by initial SSR', () => {
   const source = read('src/components/home/PersonaTabs.tsx');
   const ast = ts.createSourceFile('PersonaTabs.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let declaration;
@@ -100,42 +112,48 @@ test('every persona tab has truthful copy, including tabs not rendered by initia
   }).outputText;
   const tabs = new Function(javascript)();
   assert.equal(tabs.length, 4);
-  const agents = tabs.find((tab) => tab.id === 'agents');
-  assert.match(agents.desc, /jobs, escrow and job streams are unavailable; x402 is disabled/);
-  assert.match(tabs.find((tab) => tab.id === 'developers').desc, /availability requirements/);
-  assert.match(tabs.find((tab) => tab.id === 'individuals').desc, /sends and savings retain payment-code checks/);
-  assert.doesNotMatch(JSON.stringify(tabs), /Mainnet-ready APIs|\$0\.002 x402 billing|streaming wages/i);
+  assert.deepEqual(tabs.map((tab) => tab.id), ['merchants', 'individuals', 'workers', 'developers']);
+  assert.equal(tabs.find((tab) => tab.id === 'workers').href, '/flarehq-jobs');
+  const all = JSON.stringify(tabs);
+  assert.doesNotMatch(all, /Mainnet-ready APIs|\$0\.002 x402 billing|streaming wages/i);
+  assert.doesNotMatch(all, DISCLAIMERS);
+  assert.doesNotMatch(all, HIDDEN_CLAIMS);
+  assert.doesNotMatch(all, /\p{Extended_Pictographic}/u);
 });
 
-test('built-in API docs distinguish retired streams, job tranches and x402 wallet requirements', () => {
+test('built-in API docs cover the public endpoints only', () => {
   const html = text(ApiDocsPage);
-  for (const value of ['503 escrow_unavailable', 'FUNDED job', 'not a refund to the poster', 'Retired per-second streams', '503 stream_unavailable', '503 x402_unavailable', 'EOAs, not Circle SCAs']) {
+  for (const value of ['POST /api/payments/initialize', '/api/payments/cctp-settle', 'POST /api/escrow/create', 'POST /api/escrow/refund', 'POST /api/flarehq-jobs', 'POST /api/cctp/transfer', '25 bps']) {
     assert.ok(html.includes(value), value);
   }
+  assert.doesNotMatch(html, DISCLAIMERS);
+  assert.doesNotMatch(html, /\/api\/agent|x402|\/api\/payments\/stream|\/api\/payroll/);
 });
 
-test('merchant docs no longer badge every operation Live', () => {
+test('merchant docs describe checkout, Base payments, protection and Jobs without status badges', () => {
   const html = text(MerchantDocsPage);
-  assert.match(html, /Mainnet unavailable/);
-  assert.match(html, /Owner verification pending/);
   assert.match(html, /FlareHQ never holds checkout funds/);
+  assert.match(html, /USDC on Base/);
+  assert.match(html, /Hire with FlareHQ Jobs/);
+  assert.doesNotMatch(html, DISCLAIMERS);
   assert.doesNotMatch(html, /\bLive\b|Create continuous USDC payment streams/);
 });
 
-test('agent docs separate identity, treasury, EOA and ERC-8183 availability', () => {
+test('agent docs separate identity, treasury, EOA and are hidden with the agents feature', () => {
   const html = text(AgentDocsPage);
-  for (const value of ['Registry ID', 'ERC-8004 token ID', 'SCA wallet', 'separate EOA', 'x402 is disabled', 'Read-only job lists and pre-chain postings remain available']) {
+  for (const value of ['Registry ID', 'ERC-8004 token ID', 'SCA wallet', 'separate EOA']) {
     assert.ok(html.includes(value), value);
   }
   assert.doesNotMatch(html, /All agent wallets are Circle/);
+  assert.match(read('src/lib/config/publicFeatures.ts'), /pages: \['\/agents', '\/docs\/agents'\]/);
+  assert.match(read('src/app/docs/layout.tsx'), /filter\(\(\{ href \}\) => !isHrefHidden\(href\)\)/);
 });
 
 test('overview network resolves at request time rather than freezing the build network', () => {
   const source = read('src/app/docs/page.tsx');
   assert.ok(source.includes('export default async function DocsPage'));
   assert.ok(source.indexOf('await connection()') < source.indexOf('const network = getNetworkConfig()'));
-  assert.ok(source.includes('disabled on mainnet pending end-to-end integration review'));
-  assert.ok(source.includes('legacy per-second streams are retired'));
+  assert.doesNotMatch(source.replace(/"Arc Testnet"/g, ''), DISCLAIMERS);
   const layout = read('src/app/docs/layout.tsx');
   assert.ok(layout.includes('export default async function DocsLayout'));
   assert.ok(layout.indexOf('await connection()') < layout.indexOf('Built on {arcLabel()}'));

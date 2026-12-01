@@ -5,6 +5,7 @@ import Image from "next/image";
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import DashboardSidebar from "@/src/components/DashboardSidebar";
+import { isFeatureEnabled } from "@/lib/config/publicFeatures";
 import PaymentStatusBadge from "@/src/components/PaymentStatusBadge";
 import { displayChain } from "@/src/components/NetworkContext";
 import { countPaymentStatuses } from "@/src/lib/payments/statusDisplay";
@@ -860,6 +861,7 @@ export default function MerchantDashboard() {
               {merchant.apiKeyHint ?? "No API key yet — verify your email to receive one."}
             </p>
 
+            {isFeatureEnabled('agents') && (
             <div style={{ background: "var(--background)", border: "1px solid var(--border)", borderRadius: 12, padding: 14, marginBottom: 14 }}>
               <p style={{ fontSize: 10, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: 1, margin: "0 0 2px 0" }}>
                 ERC-8004 Agent Pipeline
@@ -893,6 +895,7 @@ export default function MerchantDashboard() {
               {deploymentError && <p style={{ color: "var(--danger)", fontSize: 10, margin: "6px 0 0 0" }}>❌ {deploymentError}</p>}
               {deployedAgent && <p style={{ color: "var(--primary)", fontSize: 10, margin: "6px 0 0 0" }}>● Agent deployed: {deployedAgent.agent?.name}</p>}
             </div>
+            )}
 
             <a
               href="/docs/api"

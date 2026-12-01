@@ -173,7 +173,7 @@ test('page renders from the role view and keeps only one short escrow line', () 
   assert.match(page, /You applied/);
   assert.match(page, /AddressChip/);
   assert.doesNotMatch(page, /not ERC-8183|does not import its jobs|FlareHQEscrow holds job funds/);
-  assert.match(page, /Funds are held in escrow on-chain; FlareHQ never holds them\./);
+  assert.match(page, /Funds are held on-chain until the client approves; FlareHQ never holds them\./);
   assert.match(page, /<AddressChip value=\{selected\.clientAddress\}/);
   assert.match(page, /<AddressChip value=\{app\.applicantAddress\}/);
   assert.doesNotMatch(page, />\{selected\.clientAddress\}</);

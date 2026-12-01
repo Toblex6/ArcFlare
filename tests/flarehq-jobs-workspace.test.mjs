@@ -86,7 +86,7 @@ test('old workspace structure, real lifecycle and honest protocol boundary are r
   assert.match(page, /className=\{`light/); assert.match(page, /No browser-wallet connection is needed/);
   assert.doesNotMatch(page, /isConnected|fetch\('\/api\/jobs/);
   assert.doesNotMatch(page, /not ERC-8183|does not import its jobs|FlareHQEscrow holds job funds/);
-  assert.match(page, /Funds are held in escrow on-chain; FlareHQ never holds them\./);
+  assert.match(page, /Funds are held on-chain until the client approves; FlareHQ never holds them\./);
   assert.match(page, /selectedId\.current/); assert.match(page, /encodeURIComponent\(viewer\)/);
   assert.match(page, /loadMine\(actorAddress\)/);
   assert.match(file('src/app/api/flarehq-jobs/route.ts'), /applications: \{ some: \{ applicantAddress/);

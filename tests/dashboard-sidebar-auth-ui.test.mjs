@@ -50,10 +50,10 @@ for (const step of ['verify', 'done']) {
 
 for (const compact of [false, true]) {
     test(`sidebar ${compact ? 'collapsed' : 'expanded'} retains labeled links, controls and one logo`, () => {
-        const html = render('src/components/DashboardSidebar.tsx', { active: 'Escrow' }, { 2: compact });
+        const html = render('src/components/DashboardSidebar.tsx', { active: 'Payment Protection' }, { 2: compact });
         assert.match(html, new RegExp(`aria-label="${compact ? 'Expand' : 'Collapse'} sidebar"`));
         assert.match(html, new RegExp(`aria-expanded="${!compact}"`));
-        assert.match(html, /aria-label="Escrow" aria-current="page"/);
+        assert.match(html, /aria-label="Payment Protection" aria-current="page"/);
         assert.match(html, /aria-label="Settings"/);
         assert.match(html, /aria-label="Sign out"/);
         assert.equal((html.match(/<img\b/g) ?? []).length, 1);
@@ -65,15 +65,15 @@ for (const compact of [false, true]) {
 }
 
 test('mobile retains the drawer controls even with a saved desktop collapse preference', () => {
-    const html = render('src/components/DashboardSidebar.tsx', { active: 'Escrow' }, { 0: true, 1: true, 2: true });
+    const html = render('src/components/DashboardSidebar.tsx', { active: 'Payment Protection' }, { 0: true, 1: true, 2: true });
     assert.match(html, /aria-label="Close navigation"/);
     assert.doesNotMatch(html, /aria-label="(?:Collapse|Expand) sidebar"/);
     assert.match(html, /width:220px/);
-    assert.match(html, />Escrow<\/span>/);
+    assert.match(html, />Payment Protection<\/span>/);
 });
 
 test('testnet faucet remains available without the removed network-mode badge', () => {
-    const html = render('src/components/DashboardSidebar.tsx', { active: 'Escrow' }, {}, { isTestnet: true });
+    const html = render('src/components/DashboardSidebar.tsx', { active: 'Payment Protection' }, {}, { isTestnet: true });
     assert.match(html, /Get Test Tokens/);
     assert.match(html, /href="https:\/\/faucet.circle.com\/"/);
     assert.doesNotMatch(html, /Arc.*Mode|Testnet Mode/);

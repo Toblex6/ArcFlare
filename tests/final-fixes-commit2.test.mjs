@@ -92,15 +92,14 @@ test('agent-pay e2e covers the mandatory-key contract', () => {
   assert.ok(e2e.includes('released claim leaves no stranded row'), 'e2e must assert claim release');
 });
 
-// ── 5. Brain CTA consistency (no homepage redesign) ─────────────────────────
-test('Brain entry points agree the surface is available', () => {
+// ── 5. Brain entry points stay wired behind the public-feature allowlist ────
+test('Brain entry points stay wired and are gated by the allowlist', () => {
   const sidebar = read('src/components/DashboardSidebar.tsx');
   assert.ok(!/Agent Brain.*disabled:\s*true/.test(sidebar), 'sidebar must not mark Agent Brain unavailable');
-  assert.ok(sidebar.includes("href: '/agent-brain'"), 'sidebar must link the live destination');
-  const rail = read('src/components/home/AgentRail.tsx');
-  assert.ok(rail.includes("href: '/agent-brain'"), 'homepage CTA still routes to the live destination');
+  assert.ok(sidebar.includes("href: '/agent-brain'"), 'sidebar keeps the destination for when it is enabled');
+  assert.ok(sidebar.includes('isHrefHidden'), 'sidebar filters hidden features');
   const home = read('src/app/page.tsx');
-  assert.ok(home.includes('AgentRail'), 'homepage structure untouched');
+  assert.ok(home.includes("isFeatureEnabled('agents') && <AgentRail />"), 'homepage agent rail is allowlist-gated');
 });
 
 // ── 6. Production console noise ─────────────────────────────────────────────

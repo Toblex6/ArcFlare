@@ -439,7 +439,7 @@ export default function MerchantSettings() {
 
           {/* Secondary settings nav */}
           <nav className="settings-nav" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {TABS.map((tab) => (
+            {TABS.filter((tab) => !tab.comingSoon).map((tab) => (
               <button
                 key={tab.key}
                 onClick={() => !tab.comingSoon && setActiveTab(tab.key)}

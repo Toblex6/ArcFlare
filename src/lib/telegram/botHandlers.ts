@@ -12,16 +12,15 @@
  * bot connection.
  *
  * Wiring notes (what each handler actually calls):
- *  - /apply  → procurement applications (ProcurementPosting) only; legacy
- *    direct-hire Erc8183Jobs are BLOCKED (provider fixed at createJob time,
- *    no reassignment) and the worker is steered to procurement postings.
- *  - /deliver → the same flow as src/app/api/jobs/submit/route.ts:
- *    job lookup, Circle getWallet → providerSCA match, then
- *    verifyCallerControlsAddress() + createContractTransaction() from
- *    src/lib/circle/client.ts. The route's own auth wrapper
- *    (withApiKeyOrMerchant) does not admit consumer sessions, so the
- *    bot performs the route's exact inner steps with a consumer_token
- *    cookie instead (see report).
+ *  - /jobs, /apply, /deliver, /history → FlareHQ Jobs (FlareHQJob, backed by
+ *    FlareHQEscrow). /apply and /deliver call the REAL
+ *    src/app/api/flarehq-jobs/[id]/{apply,submit} routes with a
+ *    consumer_token cookie, so verifyCallerControlsAddress() decides who may
+ *    act. Neither moves funds; the client funds and approves on the web.
+ *    Job ids are `job<N>` (FlareHQJob.seq); the raw cuid is also accepted.
+ *  - /release → the REAL src/app/api/flarehq-jobs/[id]/release route (the
+ *    worker's second confirmation, after client approval). Logic and replies
+ *    live in src/lib/telegram/releaseCommand.ts.
  *  - /balance → getUsdcBalance() from src/lib/wallet/usdcBalance.ts
  *    (same logic as /api/consumer/balance).
  *  - /withdraw → two-step: /withdraw stores a DB-backed intent
@@ -29,6 +28,9 @@
  *    transferUsdc() from src/lib/circle/transfers.ts (the settlement
  *    Path B transfer pattern). A withdrawal NEVER executes on the first
  *    message.
+ *  - handleAccept (ERC-8183) and handleGasRetry are kept but no longer
+ *    dispatched: ERC-8183 is not on Arc mainnet, and mainnet gas is covered
+ *    by Circle Gas Station.
  */
 
 import { authenticateOrCreateTelegramConsumer, getTelegramConsumerSession } from '@/lib/telegram/telegramAuth';
@@ -40,8 +42,9 @@ import { resolveConsumerWallet, requireServerSigning, ConsumerFeatureError } fro
 import { issueConsumerSessionToken } from '@/src/lib/auth/consumerSession';
 import { CONSUMER_PIN_HEADER, verifyConsumerPinForBot } from '@/lib/auth/consumerStepUp';
 import { NextRequest } from 'next/server';
-import { formatUnits } from 'viem';
+import { formatJobUnits } from '@/lib/jobs/flarehqJob';
 import { explorerTxUrl } from "@/lib/config/network";
+import { runRelease } from '@/lib/telegram/releaseCommand';
 
 export interface BotReply {
   text: string;
@@ -94,28 +97,32 @@ export async function handleStart(telegramUserId: string, displayName: string): 
 }
 
 /**
- * /apply <targetId> <pitch> — participates in procurement flow when the
- * target is a ProcurementPosting, otherwise falls back to legacy
- * JobApplication (explicit distinction — no hidden third model).
- *
- * Identity: applicantAddress is derived authoritatively from the Telegram
- * consumer session (session.walletAddress), never from caller-supplied
- * address. Telegram workers are ConsumerAccounts (not AgentRegistry agents)
- * — procurement allows applicantAgentId = null so no fake AgentCard is
- * created. If a Telegram worker lacks AgentRegistry identity, the apply
- * still succeeds as a procurement applicant with address-only identity.
+ * FlareHQ Jobs lookup by human id (`job<N>` → FlareHQJob.seq) or raw cuid.
+ * Never throws on odd input: out-of-range seq values return null instead of
+ * reaching Prisma's int4 column.
  */
-// Human-facing posting id: `job<N>` (semantic, shown in /jobs). Resolves to
-// the posting by its autoincrement `seq`; the raw cuid id is also accepted
-// for backward compatibility.
-async function resolvePostingId(jobId: string): Promise<string | null> {
-  const seqMatch = /^job(\d+)$/i.exec(jobId.trim());
-  if (seqMatch) {
-    const p = await (prisma as any).procurementPosting.findUnique({ where: { seq: Number(seqMatch[1]) } });
-    return p?.id ?? null;
+async function findFlareHQJob(ref: string): Promise<any | null> {
+  const trimmed = ref.trim();
+  const seqMatch = /^job(\d{1,10})$/i.exec(trimmed);
+  try {
+    if (seqMatch) {
+      const seq = Number(seqMatch[1]);
+      if (!Number.isSafeInteger(seq) || seq < 1 || seq > 2_147_483_647) return null;
+      return await (prisma as any).flareHQJob.findUnique({ where: { seq } });
+    }
+    if (!/^[a-z0-9]{20,40}$/i.test(trimmed)) return null;
+    return await (prisma as any).flareHQJob.findUnique({ where: { id: trimmed } });
+  } catch {
+    return null;
   }
-  const p = await (prisma as any).procurementPosting.findUnique({ where: { id: jobId } });
-  return p?.id ?? null;
+}
+
+function jobLabel(job: { seq: number }): string {
+  return `job${job.seq}`;
+}
+
+function jobAmount(units: unknown): string {
+  try { return formatJobUnits(BigInt(String(units))); } catch { return '?'; }
 }
 
 // Strips one layer of matching surrounding quotes from a Telegram pitch, so
@@ -132,6 +139,23 @@ function stripQuotes(text: string): string {
   return t;
 }
 
+// A request to a real FlareHQ Jobs route as this Telegram worker. The route
+// itself runs verifyCallerControlsAddress() against the consumer session.
+async function consumerRouteRequest(account: any, path: string, body: unknown, extraHeaders: Record<string, string> = {}): Promise<NextRequest> {
+  // M4: bind the token to the account's current sessionVersion.
+  const token = await issueConsumerSessionToken(account.id, account.walletAddress, (account as any).sessionVersion ?? 0);
+  return new NextRequest(`http://internal${path}`, {
+    method: 'POST',
+    headers: { ...extraHeaders, cookie: `consumer_token=${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+/**
+ * /apply <jobId> <pitch> — applies to an OPEN FlareHQ Job as the worker's
+ * own wallet. The applicant address always comes from the Telegram consumer
+ * session, never from the message.
+ */
 export async function handleApply(
   telegramUserId: string,
   jobId: string,
@@ -145,90 +169,59 @@ export async function handleApply(
   if (!cleanedPitch) {
     return { text: `Please provide a pitch after the job id, e.g. /apply ${jobId} "I can deliver in 2 days" — put your pitch in quotes.` };
   }
-  const applicantAddress = session.walletAddress;
 
-  // 1) Procurement path — reuse Build 5 primitives directly (no new model)
-  // ProcurementPosting.id is a cuid (non-numeric) and `job<N>` is its
-  // human-facing alias; Erc8183Job.jobId is numeric bigint string.
-  try {
-    const procurementId = await resolvePostingId(jobId);
-    if (procurementId) {
-      const procurement = await (prisma as any).procurementPosting.findUnique({ where: { id: procurementId } });
-      if (procurement) {
-        const humanId = `job${procurement.seq}`;
-        if (procurement.status !== "OPEN") {
-          return { text: `That posting (${humanId}) is ${procurement.status}, not open for applications.` };
-        }
-        // Derive applicantAgentId if wallet maps to an AgentRegistry (optional, not required)
-        let applicantAgentId: number | null = null;
-        try {
-          const ag = await (prisma as any).agentRegistry.findFirst({ where: { scaAddress: { equals: applicantAddress, mode: "insensitive" } }, select: { id: true } });
-          if (ag) applicantAgentId = ag.id;
-        } catch {}
-        try {
-          await (prisma as any).procurementApplication.create({
-            data: {
-              procurementId,
-              applicantAgentId,
-              applicantAddress: applicantAddress.toLowerCase(),
-              pitch: String(cleanedPitch),
-              proposedAmount: null,
-              portfolioLinks: [],
-            },
-          });
-          const humanId = `job${procurement.seq}`;
-          return { text: `Application submitted for job ${humanId}. You'll be notified if you're selected.` };
-        } catch (e: any) {
-          if (e?.code === "P2002" || String(e.message).includes("already applied") || String(e.message).includes("Unique constraint")) {
-            return { text: `You've already applied to this job.` };
-          }
-          return { text: `Couldn't submit your application: ${e.message}` };
-        }
-      }
-    }
-  } catch {}
-
-  // 2) Legacy direct-hire Erc8183Job — BLOCKED, not silently stored.
-  // The provider was fixed on-chain at createJob time and the ERC-8183
-  // contract has no provider reassignment, so an application here could
-  // never be acted on. Steer workers to procurement postings instead.
-  if (/^\d+$/.test(jobId)) {
-    const legacy = await prisma.erc8183Job.findUnique({ where: { jobId: BigInt(jobId) } }).catch(() => null);
-    if (legacy) {
-      return {
-        text:
-          `Job #${jobId} is a direct-hire job — its provider was assigned when it was created, so it can't be applied for.\n` +
-          `Watch /jobs for open jobs and apply to those.`,
-      };
-    }
+  const job = await findFlareHQJob(jobId);
+  if (!job) return { text: `Job ${jobId} not found. Use /jobs to see open work.` };
+  const label = jobLabel(job);
+  if (job.status !== 'OPEN') {
+    return { text: `${label} is no longer open for applications.` };
   }
-  return { text: `Job or posting ${jobId} not found. Use /jobs to see open work.` };
+
+  const account = await prisma.consumerAccount.findUnique({ where: { walletAddress: session.walletAddress } });
+  if (!account) return { text: `You need to /start first before applying to jobs.` };
+
+  try {
+    const { POST } = await import('@/app/api/flarehq-jobs/[id]/apply/route');
+    const request = await consumerRouteRequest(account, `/api/flarehq-jobs/${job.id}/apply`, {
+      applicantAddress: account.walletAddress,
+      pitch: cleanedPitch,
+    });
+    const res = await POST(request, { params: Promise.resolve({ id: job.id }) });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.success) {
+      return { text: `Application sent for ${label}. If the client picks you and funds the job, you can deliver with /deliver ${label}.` };
+    }
+    if (res.status === 409 && /already applied/i.test(String(data?.error ?? ''))) {
+      return { text: `You've already applied to ${label}.` };
+    }
+    if (res.status === 503) return { text: `Jobs are temporarily unavailable. Please try again later.` };
+    return { text: `Couldn't submit your application: ${data?.error ?? `error ${res.status}`}` };
+  } catch (err) {
+    return { text: `Couldn't submit your application: ${(err as Error).message}` };
+  }
 }
 
 /**
- * /jobs — lists open postings (the only jobs that accept applications).
- * Legacy direct-hire Erc8183Jobs are intentionally NOT listed:
- * their provider was fixed at createJob time, so applying is impossible —
- * listing them would invite dead-end /apply calls.
+ * /jobs — lists OPEN FlareHQ Jobs, the only jobs that accept applications.
+ * Plain text on purpose: job titles are user-written and could break
+ * Telegram Markdown parsing.
  */
 export async function handleListJobs(): Promise<BotReply> {
-  const postings = await (prisma as any).procurementPosting.findMany({
+  const jobs = await (prisma as any).flareHQJob.findMany({
     where: { status: 'OPEN' },
     take: 10,
     orderBy: { createdAt: 'desc' },
   });
 
-  if (postings.length === 0) {
+  if (jobs.length === 0) {
     return { text: `No open jobs right now. Check back soon.` };
   }
 
-  const lines = postings.map((p: any) => {
-    const budget = (() => { try { return formatUnits(BigInt(p.budgetMax), 6); } catch { return "?"; } })();
-    const title = p.title || p.description?.slice(0, 50) || "Untitled";
-    const humanId = `job${p.seq}`;
-    return `• *${title}* — ${budget} USDC\n  /apply ${humanId} "<your pitch>"`;
+  const lines = jobs.map((j: any) => {
+    const title = j.title || j.description?.slice(0, 50) || 'Untitled';
+    return `• ${title} — ${jobAmount(j.budget)} USDC\n  /apply ${jobLabel(j)} "<your pitch>"`;
   });
-  return { text: `Open jobs:\n\n${lines.join('\n\n')}`, parseMode: 'Markdown' };
+  return { text: `Open jobs:\n\n${lines.join('\n\n')}` };
 }
 
 /**
@@ -317,64 +310,84 @@ export async function handleAccept(
 }
 
 /**
- * /deliver <jobId> <submission text/link> — calls the REAL jobs/submit
- * route (src/app/api/jobs/submit/route.ts) through its auth wrapper
- * (withApiKeyOrAnySession, which admits consumer_token sessions) with a
- * consumer_token cookie. No bypass, no reimplementation of the route's
- * internals: job lookup, providerSCA match, verifyCallerControlsAddress
- * and the Circle submit tx all happen inside the route itself.
+ * /deliver <jobId> <submission text/link> — submits work for a FUNDED
+ * FlareHQ Job through the REAL src/app/api/flarehq-jobs/[id]/submit route.
+ * The route checks that this worker is the selected provider. No funds move;
+ * the client reviews and approves on the web, then the worker sends /release.
  */
 export async function handleDeliver(
   telegramUserId: string,
   jobId: string,
-  submissionText: string,
-  pin?: string
+  submissionText: string
 ): Promise<BotReply> {
   const session = await getTelegramConsumerSession(telegramUserId);
   if (!session) {
     return { text: `You need to /start first.` };
   }
+  const deliverable = submissionText.trim();
+  if (!deliverable) return { text: `Usage: /deliver <jobId> <link or description>` };
+
+  const job = await findFlareHQJob(jobId);
+  if (!job) return { text: `Job ${jobId} not found. Use /history to see your jobs.` };
+  const label = jobLabel(job);
 
   try {
     const account = await prisma.consumerAccount.findUnique({ where: { walletAddress: session.walletAddress } });
-    // H8: canonical custody check (presence alone is not authority — the
-    // submit route re-verifies live before anything signs).
-    if (!account || !resolveConsumerWallet(account)?.canServerSign) {
-      return { text: `Your account has no Circle wallet to sign the submission.` };
-    }
+    if (!account) return { text: `You need to /start first.` };
 
-    const { POST } = await import('@/app/api/jobs/submit/route');
-    // M4: bind the token to the account's current sessionVersion.
-    const token = await issueConsumerSessionToken(account.id, account.walletAddress, (account as any).sessionVersion ?? 0);
-    const headers: Record<string, string> = { cookie: `consumer_token=${token}`, 'content-type': 'application/json' };
-    // Forward the step-up credential (if supplied) — header only.
-    if (pin) headers[CONSUMER_PIN_HEADER] = pin;
-    const request = new NextRequest('http://internal/api/jobs/submit', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        jobId,
-        providerWalletId: account.circleWalletId,
-        deliverableData: submissionText,
-      }),
-    });
-
-    const res = await POST(request);
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      const stepUpMessage = stepUpReply((data as any)?.code);
-      if (stepUpMessage) return { text: stepUpMessage };
-      return { text: `Couldn't submit deliverable: ${data.error ?? res.status}` };
+    const { POST } = await import('@/app/api/flarehq-jobs/[id]/submit/route');
+    const request = await consumerRouteRequest(account, `/api/flarehq-jobs/${job.id}/submit`, { deliverable });
+    const res = await POST(request, { params: Promise.resolve({ id: job.id }) });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.success) {
+      return { text: `Work delivered for ${label}. The client will review it. Once they approve, send /release ${label} to receive your payment.` };
     }
-    return {
-      text:
-        `Deliverable submitted for job ${jobId}.\n` +
-        `Tx: ${explorerTxUrl(data.txHash)}\n` +
-        `Awaiting client completion.`,
-    };
+    if (res.status === 403 || (res.status === 409 && /No provider/i.test(String(data?.error ?? '')))) {
+      return { text: `Only the worker selected for ${label} can deliver it.` };
+    }
+    if (res.status === 409) {
+      return { text: `${label} can't take a delivery right now. Work is delivered after the client has funded the job.` };
+    }
+    if (res.status === 503) return { text: `Jobs are temporarily unavailable. Please try again later.` };
+    return { text: `Couldn't submit your work: ${data?.error ?? `error ${res.status}`}` };
   } catch (err) {
-    return { text: `Couldn't submit deliverable: ${(err as Error).message}` };
+    return { text: `Couldn't submit your work: ${(err as Error).message}` };
   }
+}
+
+/**
+ * /release <jobId> [PIN] — the selected worker's confirmation that releases a
+ * client-approved FlareHQ Job to the worker's own wallet. Calls the REAL
+ * src/app/api/flarehq-jobs/[id]/release route, which enforces provider-only
+ * access, the consumer step-up PIN (lockout + "withdraw" rate limit) and the
+ * on-chain dual confirmation. The PIN travels only in the x-consumer-pin header.
+ */
+export async function handleRelease(telegramUserId: string, jobId: string, pin?: string): Promise<BotReply> {
+  const text = await runRelease(
+    {
+      getSession: getTelegramConsumerSession,
+      findJob: findFlareHQJob,
+      explorerTxUrl,
+      async callRelease({ walletAddress, jobId: id, pin: releasePin }) {
+        const account = await prisma.consumerAccount.findUnique({ where: { walletAddress } });
+        if (!account) return { status: 401, data: { success: false, error: 'Sign in required.' } };
+        const headers: Record<string, string> = {
+          // Per-worker rate-limit bucket. Server-set on an internal request,
+          // so the Telegram user can't spoof it.
+          'x-forwarded-for': `telegram:${telegramUserId}`,
+        };
+        if (releasePin) headers[CONSUMER_PIN_HEADER] = releasePin;
+        const request = await consumerRouteRequest(account, `/api/flarehq-jobs/${id}/release`, {}, headers);
+        const { POST } = await import('@/app/api/flarehq-jobs/[id]/release/route');
+        const res = await POST(request, { params: Promise.resolve({ id }) });
+        return { status: res.status, data: await res.json().catch(() => ({})) };
+      },
+    },
+    telegramUserId,
+    jobId,
+    pin
+  );
+  return { text };
 }
 
 /**
@@ -562,25 +575,36 @@ export async function handleHelp(): Promise<BotReply> {
     text:
       `Commands:\n` +
       `/jobs — see open jobs\n` +
-      `/apply <jobId> "<your pitch>" — apply to a job (put your pitch in quotes, e.g. /apply job112 "I can build this")\n` +
-      `/accept <jobId> [amount] [pin=XXXX] — accept a job you were hired for and set its budget\n` +
-      `/deliver <jobId> <link/text> [pin=XXXX] — submit completed work\n` +
+      `/apply <jobId> "<your pitch>" — apply to a job (put your pitch in quotes, e.g. /apply job12 "I can build this")\n` +
+      `/deliver <jobId> <link/text> — submit your work once the client has funded the job\n` +
+      `/release <jobId> [PIN] — receive your payment after the client approves (PIN required when set)\n` +
+      `/history — your active jobs, completed jobs and what you were paid\n` +
       `/balance — check your balance\n` +
       `/withdraw <address> [amount] — withdraw funds to your own wallet\n` +
       `/confirm [PIN] — execute a pending withdrawal (PIN required when set)\n` +
-      `/cancel — cancel a pending withdrawal\n` +
-      `/history — recent completed jobs and lifetime earnings\n` +
-      `/retrygas — retry a stuck gas sponsorship`,
+      `/cancel — cancel a pending withdrawal`,
   };
 }
 
 export async function handleGasRetry(telegramUserId: string): Promise<BotReply> {
   try {
-    await retryGasSponsorship(telegramUserId);
+    const txHash = await retryGasSponsorship(telegramUserId);
+    if (!txHash) return { text: `Network fees are covered automatically. There is nothing to retry.` };
     return { text: `Gas sponsorship retried successfully.` };
   } catch (err) {
     return { text: `Couldn't retry gas sponsorship: ${(err as Error).message}` };
   }
+}
+
+const ACTIVE_STATUS_TEXT: Record<string, string> = {
+  SELECTED: 'you were selected; waiting for the client to fund it',
+  FUNDED: 'funded; deliver your work with /deliver',
+  SUBMITTED: 'delivered; once the client approves, send /release to get paid',
+};
+
+// FlareHQEscrow releases the job budget minus its 25 bps fee to the worker.
+function netOfReleaseFee(units: bigint): bigint {
+  return units - (units * 25n) / 10_000n;
 }
 
 export async function handleHistory(telegramUserId: string): Promise<BotReply> {
@@ -589,26 +613,32 @@ export async function handleHistory(telegramUserId: string): Promise<BotReply> {
     return { text: `You need to /start first.` };
   }
   try {
-    const jobs = await prisma.erc8183Job.findMany({
-      where: { providerSCA: { equals: session.walletAddress, mode: "insensitive" as any }, status: "COMPLETED" },
+    const jobs = await (prisma as any).flareHQJob.findMany({
+      where: { providerAddress: { equals: session.walletAddress, mode: 'insensitive' }, status: 'COMPLETED' },
       take: 10,
-      orderBy: { updatedAt: "desc" },
-    } as any);
+      orderBy: { completedAt: 'desc' },
+    });
+    const active = await (prisma as any).flareHQJob.findMany({
+      where: { providerAddress: { equals: session.walletAddress, mode: 'insensitive' }, status: { in: ['SELECTED', 'FUNDED', 'SUBMITTED'] } },
+      take: 10,
+      orderBy: { updatedAt: 'desc' },
+    });
+    const activeText = active.length === 0
+      ? ''
+      : `Your active jobs:\n${(active as any[]).map((j) => `• ${jobLabel(j)} — ${ACTIVE_STATUS_TEXT[j.status] ?? j.status}`).join('\n')}\n\n`;
     if (jobs.length === 0) {
-      return { text: `No completed jobs yet. Apply with /apply and deliver with /deliver to get started.` };
+      return { text: `${activeText}No completed jobs yet. Find work with /jobs, apply with /apply and deliver with /deliver.` };
     }
     let total = 0n;
-    for (const j of jobs as any[]) {
-      try { total += BigInt(j.budget); } catch {}
-    }
     const lines = (jobs as any[]).map((j) => {
-      const amt = formatUnits(BigInt(j.budget), 6);
-      const desc = (j.description || "").slice(0, 40);
-      return `• Job #${j.jobId.toString()} — ${amt} USDC — ${desc}`;
+      let net = 0n;
+      try { net = netOfReleaseFee(BigInt(j.budget)); } catch {}
+      total += net;
+      const title = (j.title || j.description || '').slice(0, 40);
+      return `• ${jobLabel(j)} — ${jobAmount(net)} USDC — ${title}`;
     });
-    const totalStr = formatUnits(total, 6);
     return {
-      text: `Recent completions (${jobs.length}):\n${lines.join("\n")}\n\nLifetime earnings (recent 10): ${totalStr} USDC`,
+      text: `${activeText}Completed jobs (${jobs.length}):\n${lines.join('\n')}\n\nPaid to you across these jobs: ${jobAmount(total)} USDC`,
     };
   } catch (err) {
     return { text: `Couldn't fetch history: ${(err as Error).message}` };

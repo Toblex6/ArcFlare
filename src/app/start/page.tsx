@@ -41,11 +41,10 @@ export default function StartPage() {
                     href="/merchant/signup"
                     className="group bg-[var(--surface)] border border-[var(--border)] rounded-3xl p-8 flex flex-col hover:border-cyan-500/60 hover:shadow-lg hover:-translate-y-1 transition duration-200"
                 >
-                    <div className="text-4xl mb-4">🏪</div>
                     <h3 className="text-xl font-bold mb-2">I run a business</h3>
                     <p className="text-[var(--text-secondary)] text-sm leading-relaxed flex-1">
-                        Accept USDC payments, generate checkout links, deploy agents, and use escrow and job
-                        tools. Requires an account with an API key.
+                        Accept USDC with checkout and payment links, hold payments until work is approved,
+                        and hire through FlareHQ Jobs. Requires an account with an API key.
                     </p>
                     <span className="mt-6 text-cyan-600 dark:text-cyan-300 text-sm font-semibold group-hover:text-cyan-500 transition">
                         Create a business account →
@@ -56,12 +55,11 @@ export default function StartPage() {
                     href="/consumer"
                     className="group bg-[var(--surface)] border border-[var(--border)] rounded-3xl p-8 flex flex-col hover:border-cyan-500/60 hover:shadow-lg hover:-translate-y-1 transition duration-200"
                 >
-                    <div className="text-4xl mb-4">👤</div>
                     <h3 className="text-xl font-bold mb-2">I&apos;m here for myself</h3>
                     <p className="text-[var(--text-secondary)] text-sm leading-relaxed flex-1">
                         Continue with Google or email to get a wallet you own, secured by Circle —
-                        or connect one you control. Then send, request, save, and chat with an
-                        agent. No signup form.
+                        or connect one you control. Then send, request and bridge USDC from Base.
+                        No signup form.
                     </p>
                     <span className="mt-6 text-cyan-600 dark:text-cyan-300 text-sm font-semibold group-hover:text-cyan-500 transition">
                         Continue to wallet setup →
@@ -76,8 +74,8 @@ export default function StartPage() {
                         Log in
                     </Link>
                 </span>
-                <Link href="/marketplace" className="hover:text-[var(--text)] transition font-medium">
-                    Browse the marketplace
+                <Link href="/flarehq-jobs" className="hover:text-[var(--text)] transition font-medium">
+                    Browse jobs
                 </Link>
                 <Link href="/consumer" className="hover:text-[var(--text)] transition font-medium">
                     Open the individual app
