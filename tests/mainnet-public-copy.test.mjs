@@ -3,7 +3,8 @@
 // Run: npx tsx --test tests/mainnet-public-copy.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
@@ -123,9 +124,17 @@ test('every persona tab has public-only copy, including tabs not rendered by ini
 
 test('built-in API docs cover the public endpoints only', () => {
   const html = text(ApiDocsPage);
-  for (const value of ['POST /api/payments/initialize', '/api/payments/cctp-settle', 'POST /api/escrow/create', 'POST /api/escrow/refund', 'POST /api/flarehq-jobs', 'POST /api/cctp/transfer', '25 bps']) {
+  for (const value of ['POST /api/payments/initialize', 'POST /api/checkout/:reference/bridge/intent', 'POST /api/escrow/create', 'POST /api/escrow/refund', 'POST /api/flarehq-jobs', 'POST /api/cctp/transfer/external/intent', '25 bps']) {
     assert.ok(html.includes(value), value);
   }
+  // Every listed route must exist in the app.
+  const listed = [...html.matchAll(/(?:GET|POST|PUT|PATCH|DELETE) (\/api\/[^\s<"]+)/g)];
+  assert.ok(listed.length >= 20, `expected the full route list, got ${listed.length}`);
+  for (const m of listed) {
+    const dir = m[1].replace(/:(\w+)/g, '[$1]');
+    assert.ok(existsSync(path.join('src/app', dir, 'route.ts')), `missing route ${m[1]}`);
+  }
+  assert.doesNotMatch(html, /\/api\/payments\/cctp-settle/);
   assert.doesNotMatch(html, DISCLAIMERS);
   assert.doesNotMatch(html, /\/api\/agent|x402|\/api\/payments\/stream|\/api\/payroll/);
 });

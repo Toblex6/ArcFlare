@@ -12,8 +12,13 @@ export default function ApiDocsPage() {
     },
     {
       title: 'Cross-chain checkout',
-      summary: 'Customers can pay an Arc checkout with USDC on Base. The hosted checkout calls this after the Base payment; the server checks the CCTP message recipient and amount against the invoice before it settles.',
-      endpoints: ['POST /api/payments/cctp-settle'],
+      summary: 'Customers can pay an Arc checkout with USDC on Base. Their own wallet signs the Circle CCTP transfer, which mints to the merchant wallet on Arc. The server marks the invoice paid only after it has verified the burn and the merchant credit on Arc.',
+      endpoints: [
+        'POST /api/checkout/:reference/bridge/intent',
+        'POST /api/checkout/:reference/bridge/confirm',
+        'POST /api/checkout/:reference/bridge/complete',
+        'GET /api/checkout/:reference/bridge/status',
+      ],
     },
     {
       title: 'Payment protection (escrow)',
@@ -43,8 +48,15 @@ export default function ApiDocsPage() {
     },
     {
       title: 'Bridge',
-      summary: 'Move your own USDC from Base to Arc with Circle CCTP.',
-      endpoints: ['POST /api/cctp/transfer', 'GET /api/cctp/transfer/status'],
+      summary: 'Move your own USDC from Base to your FlareHQ wallet on Arc with Circle CCTP. Your Base wallet signs; the Arc destination comes from your signed-in account.',
+      endpoints: [
+        'GET /api/cctp/transfer/external/availability',
+        'GET /api/cctp/transfer/external/destination',
+        'POST /api/cctp/transfer/external/intent',
+        'POST /api/cctp/transfer/external/verify',
+        'POST /api/cctp/transfer/external/complete',
+        'GET /api/cctp/transfer/external/status',
+      ],
     },
   ];
 
