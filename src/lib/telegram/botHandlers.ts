@@ -28,8 +28,7 @@
  *    transferUsdc() from src/lib/circle/transfers.ts (the settlement
  *    Path B transfer pattern). A withdrawal NEVER executes on the first
  *    message.
- *  - handleAccept (ERC-8183) and handleGasRetry are kept but no longer
- *    dispatched: ERC-8183 is not on Arc mainnet, and mainnet gas is covered
+ *  - handleGasRetry is kept but no longer dispatched: mainnet gas is covered
  *    by Circle Gas Station.
  */
 
@@ -222,91 +221,6 @@ export async function handleListJobs(): Promise<BotReply> {
     return `• ${title} — ${jobAmount(j.budget)} USDC\n  /apply ${jobLabel(j)} "<your pitch>"`;
   });
   return { text: `Open jobs:\n\n${lines.join('\n\n')}` };
-}
-
-/**
- * /accept <jobId> [amount] — provider-side budget authorization.
- * Calls the REAL /api/jobs/[jobId]/accept route (src/app/api/jobs/[jobId]/accept/
- * route.ts) through its auth wrapper (withApiKeyOrAnySession, which admits
- * consumer_token sessions) with a consumer_token cookie. No bypass: job lookup,
- * providerSCA match, verifyCallerControlsAddress, provider policy and the Circle
- * setBudget tx all happen inside the route. The wallet id is resolved from the
- * DB (ConsumerAccount/AgentRegistry) by the route — never from this command.
- *
- * Amount is optional: the route prefers the job's intended budget (persisted at
- * hire time); a supplied amount is used only when the job has none.
- */
-export async function handleAccept(
-  telegramUserId: string,
-  jobId: string,
-  amount?: string,
-  pin?: string
-): Promise<BotReply> {
-  const session = await getTelegramConsumerSession(telegramUserId);
-  if (!session) {
-    return { text: `You need to /start first.` };
-  }
-
-  if (!/^\d+$/.test(jobId)) {
-    return { text: `Invalid job id. Usage: /accept <jobId> [amount]` };
-  }
-
-  if (amount !== undefined && amount !== '') {
-    if (!AMOUNT_RE.test(amount) || Number(amount) <= 0) {
-      return { text: `Invalid amount. Use a positive number with up to 6 decimals, e.g. /accept ${jobId} 1.5` };
-    }
-  }
-
-  const account = await prisma.consumerAccount.findUnique({ where: { walletAddress: session.walletAddress } });
-  // H8: canonical custody check (presence alone is not authority — the
-  // accept route re-verifies live before anything signs).
-  if (!account || !resolveConsumerWallet(account)?.canServerSign) {
-    return { text: `Your account has no Circle wallet to sign the budget.` };
-  }
-
-  try {
-    const { POST } = await import('@/app/api/jobs/[jobId]/accept/route');
-    // M4: bind the token to the account's current sessionVersion.
-    const token = await issueConsumerSessionToken(account.id, account.walletAddress, (account as any).sessionVersion ?? 0);
-    const headers: Record<string, string> = { cookie: `consumer_token=${token}`, 'content-type': 'application/json' };
-    // Forward the step-up credential (if supplied) so the route's canonical
-    // gate sees the same proof — the PIN travels in the header only.
-    if (pin) headers[CONSUMER_PIN_HEADER] = pin;
-    const request = new NextRequest(`http://internal/api/jobs/${jobId}/accept`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(amount !== undefined && amount !== '' ? { budget: amount } : {}),
-    });
-
-    const res = await POST(request, { params: Promise.resolve({ jobId }) });
-    const data = await res.json();
-
-    if (!res.ok) {
-      if (data?.replayed) {
-        return { text: `Job #${jobId} already has its budget set (${data.budget ?? '?'} USDC) — nothing more to do.` };
-      }
-      const stepUpMessage = stepUpReply(data?.code);
-      if (stepUpMessage) return { text: stepUpMessage };
-      const message = String(data?.error ?? `error ${res.status}`);
-      if (res.status === 403) {
-        return { text: `You can only accept jobs assigned to your wallet.` };
-      }
-      return { text: `Couldn't accept job #${jobId}: ${message}` };
-    }
-
-    if (data?.replayed) {
-      return { text: `Job #${jobId} already has its budget set (${data.budget ?? '?'} USDC).` };
-    }
-
-    return {
-      text:
-        `Budget set for job #${jobId} (${data.budget ?? '?'} USDC).\n` +
-        `Tx: ${explorerTxUrl(data.txHash)}\n` +
-        `The client can now fund the escrow.`,
-    };
-  } catch (err) {
-    return { text: `Couldn't accept job #${jobId}: ${(err as Error).message}` };
-  }
 }
 
 /**
@@ -574,11 +488,14 @@ export async function handleHelp(): Promise<BotReply> {
   return {
     text:
       `Commands:\n` +
+      `/start — create your account and get started\n` +
+      `/help — list everything the bot can do\n` +
       `/jobs — see open jobs\n` +
       `/apply <jobId> "<your pitch>" — apply to a job (put your pitch in quotes, e.g. /apply job12 "I can build this")\n` +
       `/deliver <jobId> <link/text> — submit your work once the client has funded the job\n` +
       `/release <jobId> [PIN] — receive your payment after the client approves (PIN required when set)\n` +
       `/history — your active jobs, completed jobs and what you were paid\n` +
+      `/earnings — sum up what you have earned so far\n` +
       `/balance — check your balance\n` +
       `/withdraw <address> [amount] — withdraw funds to your own wallet\n` +
       `/confirm [PIN] — execute a pending withdrawal (PIN required when set)\n` +

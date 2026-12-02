@@ -2,8 +2,7 @@
 //
 // Single per-request gate for every escrow route handler.
 //
-// FlareHQEscrow is deployed and production-used on Arc TESTNET only. There is
-// no Arc Mainnet deployment, so escrow resolves per network through
+// FlareHQEscrow resolves per network through
 // requireEscrowAddress() (src/lib/config/network.ts):
 //
 //   testnet → ARCFLARE_ESCROW_CONTRACT_ADDRESS (unchanged behavior)

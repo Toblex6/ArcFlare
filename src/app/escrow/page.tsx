@@ -1,5 +1,6 @@
 // src/app/escrow/page.tsx
 'use client';
+import UIIcon from '@/components/UIIcon';
 
 import DashboardSidebar from '@/src/components/DashboardSidebar';
 import { useRouter } from 'next/navigation';
@@ -621,7 +622,7 @@ export default function EscrowDashboard() {
             {error && <p style={{ color: '#dc2626', fontSize: 12, fontFamily: 'monospace', marginBottom: 16 }}>❌ {error}</p>}
             {escrows.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '48px 0' }}>
-                <p style={{ fontSize: 32, marginBottom: 12 }}>🔒</p>
+                <UIIcon name="protection" style={{ display: 'block', margin: '0 auto 12px', color: 'var(--text-secondary)' }} />
                 <p style={{ color: '#94a3b8', fontSize: 14 }}>No protected payments yet.</p>
                 <p style={{ color: '#cbd5e1', fontSize: 12, marginTop: 4 }}>
                   {view === 'incoming'

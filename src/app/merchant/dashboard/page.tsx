@@ -1,5 +1,6 @@
 // src/app/merchant/dashboard/page.tsx
 "use client";
+import UIIcon from '@/components/UIIcon';
 
 import Image from "next/image";
 import React, { useEffect, useRef, useState } from "react";
@@ -492,7 +493,7 @@ export default function MerchantDashboard() {
           <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: "1 1 240px" }}>
             <div style={{ minWidth: 0 }}>
               <h1 style={{ fontSize: "clamp(20px, 4vw, 28px)", fontWeight: 700, color: "var(--text)", margin: "0 0 4px 0", overflowWrap: "anywhere" }}>
-                Welcome back, {merchant.businessName} 👋
+                Welcome back, {merchant.businessName} <UIIcon name="agents" style={{ color: 'var(--text-secondary)' }} />
               </h1>
               <p style={{ color: "var(--text-secondary)", fontSize: "clamp(12px, 1.5vw, 16px)", margin: 0 }}>
                 Here's what's happening with your business today.

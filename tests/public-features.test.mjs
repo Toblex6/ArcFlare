@@ -8,7 +8,7 @@ import {
   FEATURES, PUBLIC_FEATURES_ENV, enabledFeatures, featureForPath, isFeatureEnabled,
   isHrefHidden, isPathHidden, parseEnabledOptional,
 } from '../src/lib/config/publicFeatures.ts';
-import { proxy } from '../src/proxy.ts';
+import { config, proxy } from '../src/proxy.ts';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -72,12 +72,28 @@ test('proxy: hidden API answers 404 JSON, hidden page rewrites to /unavailable, 
     assert.equal(api.status, 404);
     assert.deepEqual(await api.json(), { success: false, error: 'Not found' });
 
+    const matcher = new RegExp(`^${config.matcher[0]}`);
+    for (const path of ['/api/jobs/list.json', '/api/jobs/1.json', '/api/x402/marketplace/x.json', '/api/procurement/1.json']) {
+      assert.equal(matcher.test(path), true, `${path} must match proxy before the hidden API returns its 404`);
+      const response = proxy(new NextRequest(`https://flarehq.xyz${path}`));
+      assert.equal(response.status, 404, path);
+      assert.deepEqual(await response.json(), { success: false, error: 'Not found' });
+    }
+
     const page = proxy(new NextRequest('https://flarehq.xyz/marketplace'));
     assert.equal(new URL(page.headers.get('x-middleware-rewrite')).pathname, '/unavailable');
 
     for (const path of ['/flarehq-jobs', '/api/agent/status', '/api/escrow/list']) {
       const res = proxy(new NextRequest(`https://flarehq.xyz${path}`));
       assert.equal(res.headers.get('x-middleware-next'), '1', path);
+    }
+    for (const path of ['/robots.txt', '/sitemap.xml', '/api/health', '/api/network']) {
+      assert.equal(matcher.test(path), true, `${path} must reach its core route handler`);
+      const res = proxy(new NextRequest(`https://flarehq.xyz${path}`));
+      assert.equal(res.headers.get('x-middleware-next'), '1', path);
+    }
+    for (const path of ['/_next/static/chunks/app.js', '/_next/image?url=%2Fhero.png&w=640&q=75', '/favicon.ico', '/arcflare-logo.png', '/styles/site.css', '/fonts/inter.woff2']) {
+      assert.equal(matcher.test(path), false, `${path} must stay outside proxy`);
     }
   });
   await withEnv('agents', async () => {

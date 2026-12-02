@@ -192,7 +192,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       case '/confirm': {
         // Optional step-up PIN: /confirm <PIN> (required when enrolled).
         const [confirmPin] = parsed.args;
+        sensitivePin = /^\d{4,6}$/.test(confirmPin ?? '') ? confirmPin : undefined;
+        const deleted = sensitivePin ? await deleteUserMessage(chatId, message.message_id) : true;
         reply = await handleConfirmWithdraw(telegramUserId, confirmPin);
+        if (!deleted) {
+          reply = { ...reply, text: `${reply.text}\n\nI couldn't delete your message with your PIN. Please delete it from this chat yourself.` };
+        }
         break;
       }
       case '/cancel':

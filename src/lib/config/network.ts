@@ -365,8 +365,9 @@ function buildMainnetConfig(
     reputationRegistryAddress,
     validationRegistryAddress,
     erc8183Address: erc8183Raw ?? null,
-    // Escrow is optional on mainnet exactly like ERC-8183 (no verified Arc
-    // Mainnet escrow deployment exists). The legacy
+    // Escrow is configured on mainnet through ARC_MAINNET_ESCROW_ADDRESS.
+    // The verified deployment reports FEE_BPS 25 and the documented Safe as
+    // treasury. The legacy
     // ARCFLARE_ESCROW_CONTRACT_ADDRESS variable is deliberately NOT read here:
     // that is precisely how the Arc TESTNET deployment would leak onto
     // mainnet. Only an explicit ARC_MAINNET_ESCROW_ADDRESS can configure it,

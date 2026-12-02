@@ -21,6 +21,8 @@ function render(path, props = {}, states = {}, network = { isTestnet: false }) {
         if (id === 'next/image') return { __esModule: true, default: ({ priority, ...p }) => React.createElement('img', p) };
         if (id === 'next/link') return { __esModule: true, default: (p) => React.createElement('a', p) };
         if (id === 'next/navigation') return { useRouter: () => ({}), useSearchParams: () => new URLSearchParams() };
+        if (id === '@/lib/config/publicFeatures') return { isHrefHidden: () => false };
+        if (id === '@/components/UIIcon') return { __esModule: true, default: ({ name }) => React.createElement('svg', { 'data-icon': name, 'aria-hidden': 'true' }) };
         if (id.endsWith('/NetworkContext')) return { useNetwork: () => network, useArcLabel: () => 'Arc' };
         return require(id);
     };
@@ -77,4 +79,17 @@ test('testnet faucet remains available without the removed network-mode badge', 
     assert.match(html, /Get Test Tokens/);
     assert.match(html, /href="https:\/\/faucet.circle.com\/"/);
     assert.doesNotMatch(html, /Arc.*Mode|Testnet Mode/);
+});
+
+test('jobs tabs, escrow empty state and dashboard greeting use the shared outline icon set', () => {
+    const jobs = readFileSync(new URL('../src/app/flarehq-jobs/page.tsx', import.meta.url), 'utf8');
+    const escrow = readFileSync(new URL('../src/app/escrow/page.tsx', import.meta.url), 'utf8');
+    const dashboard = readFileSync(new URL('../src/app/merchant/dashboard/page.tsx', import.meta.url), 'utf8');
+    for (const source of [jobs, escrow, dashboard]) assert.match(source, /import UIIcon from '@\/components\/UIIcon'/);
+    assert.match(jobs, /<UIIcon name=\{/);
+    assert.match(escrow, /<UIIcon name="protection"/);
+    assert.match(dashboard, /<UIIcon name="agents"/);
+    assert.doesNotMatch(jobs, /📋|📢|🔧|🗂️/);
+    assert.doesNotMatch(escrow, />🔒</);
+    assert.doesNotMatch(dashboard, /businessName\} 👋/);
 });
