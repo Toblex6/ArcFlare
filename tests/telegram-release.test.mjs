@@ -195,6 +195,11 @@ test('wiring: real release route, unchanged step-up gate, menu and help list /re
   assert.match(webhook, /case '\/release'/);
   assert.match(webhook, /deleteMessage/);
   assert.match(webhook, /redactPin\(String\(circleMessage\), sensitivePin\)/);
+  const confirmBranch = webhook.slice(webhook.indexOf("case '/confirm'"), webhook.indexOf("case '/cancel'"));
+  assert.ok(confirmBranch.includes('sensitivePin = /^\\d{4,6}$/.test'));
+  assert.match(confirmBranch, /deleteUserMessage\(chatId, message\.message_id\)/);
+  assert.ok(confirmBranch.indexOf('deleteUserMessage') < confirmBranch.indexOf('handleConfirmWithdraw'));
+  assert.match(confirmBranch, /couldn't delete your message with your PIN/);
 
   const bot = read('src/lib/telegram/botHandlers.ts');
   assert.match(bot, /export async function handleRelease/);
@@ -206,6 +211,7 @@ test('wiring: real release route, unchanged step-up gate, menu and help list /re
   assert.match(route, /requireFlareHQJobActor\(req, job\.providerAddress\)/);
   assert.match(route, /requireConsumerStepUpForActor\(req, auth\.actor, "consumer\.escrow-act"\)/);
   assert.match(route, /The client must approve the submission first\./);
+  assert.ok(route.indexOf('escrow.findUnique') < route.indexOf('const stepUp = await requireConsumerStepUpForActor'), 'client approval is checked before step-up');
 
   const stepUp = read('src/lib/auth/consumerStepUp.ts');
   assert.match(stepUp, /checkRateLimit\(req, "withdraw"\)/);

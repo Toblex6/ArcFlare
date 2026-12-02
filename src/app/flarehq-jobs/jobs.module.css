@@ -21,6 +21,8 @@
 .main button:disabled { cursor: not-allowed; opacity: .5; }
 .main :is(button, input, textarea, select):focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 24px; }
+.tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.tabs svg { flex-shrink: 0; }
 .tabs button, .secondary { padding: 8px 16px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
 .tabs button[aria-pressed=true] { border-color: var(--primary); background: rgba(200,151,90,.1); color: var(--primary); font-weight: 700; }
 .sectionHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }

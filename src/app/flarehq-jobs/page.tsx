@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAccount } from 'wagmi';
 import DashboardSidebar from '@/src/components/DashboardSidebar';
+import UIIcon from '@/components/UIIcon';
 import FlareHQExternalTransactions, { type JobTransactionIntent } from '@/components/jobs/FlareHQExternalTransactions';
 import { useSecurePinDialog } from '@/components/SecurePinDialog';
 import { formatJobUnits, parseJobUnits } from '@/lib/jobs/flarehqJob';
@@ -200,8 +201,11 @@ export default function FlareHQJobsPage() {
         {!actor && wallets.length === 0 && <p className={styles.muted}><a href="/consumer">Sign in with email or a browser wallet</a>, then refresh here.</p>}
       </section>
       <nav className={styles.tabs} aria-label="Jobs workspace">
-        {([['board', '📋 Job Board'], ['post', '📢 Post a Job'], ['manage', '🔧 Manage'], ['mine', '🗂️ My Jobs']] as const).map(([value, label]) =>
-          <button key={value} aria-pressed={tab === value} disabled={busy || (!!walletAction && value !== 'manage')} onClick={() => setTab(value)}>{label}</button>)}
+        {([['board', 'Job Board'], ['post', 'Post a Job'], ['manage', 'Manage'], ['mine', 'My Jobs']] as const).map(([value, label]) =>
+          <button key={value} aria-pressed={tab === value} disabled={busy || (!!walletAction && value !== 'manage')} onClick={() => setTab(value)}>
+            <UIIcon name={value === 'board' ? 'list' : value === 'post' ? 'post' : value === 'manage' ? 'dashboard' : 'jobs'} />
+            {label}
+          </button>)}
       </nav>
       {error && <div role="alert" className={styles.error}>{error}</div>}
       {message && <p role="status" className={styles.notice}>{message}</p>}

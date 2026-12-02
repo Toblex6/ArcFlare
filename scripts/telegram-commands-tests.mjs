@@ -34,6 +34,12 @@ ok(missing.length === 0, 'every dispatched command is registered in the menu', `
 const extra = TELEGRAM_COMMANDS.filter((c) => !dispatched.includes(c.command)).map((c) => c.command);
 ok(extra.length === 0, 'no stale commands registered that the bot cannot handle', `extra: ${extra.join(', ')}`);
 
+const handlers = readFileSync(join(here, '..', 'src', 'lib', 'telegram', 'botHandlers.ts'), 'utf8');
+const help = handlers.slice(handlers.indexOf('export async function handleHelp'), handlers.indexOf('export async function handleGasRetry'));
+for (const { command } of TELEGRAM_COMMANDS) {
+  ok(help.includes(`/${command}`), `/help includes /${command}`);
+}
+
 // 2/3. Telegram API constraints.
 for (const c of TELEGRAM_COMMANDS) {
   ok(/^[a-z0-9_]{1,32}$/.test(c.command), `command /${c.command} name is valid`, c.command);

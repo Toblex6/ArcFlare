@@ -18,10 +18,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (job.status !== "SUBMITTED" || !job.providerAddress || !job.escrowReference) return NextResponse.json({ success: false, error: `Job is ${job.status}, not releasable.` }, { status: 409 });
   const auth = await requireFlareHQJobActor(req, job.providerAddress);
   if (!auth) return NextResponse.json({ success: false, error: "Only the selected provider can accept release." }, { status: 403 });
-  const stepUp = await requireConsumerStepUpForActor(req, auth.actor, "consumer.escrow-act");
-  if (stepUp) return stepUp;
   const escrow = await (prisma as any).escrow.findUnique({ where: { reference: job.escrowReference } });
   if (!escrow?.contractEscrowId || !escrow.depositorConfirmed) return NextResponse.json({ success: false, error: "The client must approve the submission first." }, { status: 409 });
+  const stepUp = await requireConsumerStepUpForActor(req, auth.actor, "consumer.escrow-act");
+  if (stepUp) return stepUp;
   const body = await req.json().catch(() => ({}));
   const wallet = await resolveExactJobWallet(job.providerAddress);
   if (!wallet) return NextResponse.json({ success: false, error: "Provider wallet cannot be resolved." }, { status: 409 });

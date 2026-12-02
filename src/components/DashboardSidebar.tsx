@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { useEffect, useState, type JSX } from 'react';
 import { useRouter } from 'next/navigation';
 import { isHrefHidden } from '@/lib/config/publicFeatures';
+import UIIcon from '@/components/UIIcon';
 
 interface NavItem {
     label: string;
@@ -82,7 +83,7 @@ function visibleSections(sections: NavSection[]): NavSection[] {
 }
 
 const ICONS: Record<string, JSX.Element> = {
-    Dashboard: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg>,
+    Dashboard: <UIIcon name="dashboard" />,
     Analytics: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M3 3v18h18" /><path d="M7 16l4-6 4 3 5-8" /></svg>,
     Transactions: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>,
     'Payment Protection': <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6l8-4z" /><path d="M9 12l2 2 4-4" /></svg>,
@@ -90,7 +91,7 @@ const ICONS: Record<string, JSX.Element> = {
     Marketplace: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M3 9l1.5-5h15L21 9" /><path d="M3 9h18v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9z" /><path d="M9 13a3 3 0 0 0 6 0" /></svg>,
     'Agent Brain': <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 8v8M8 12h8" /></svg>,
     Agents: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /><line x1="12" y1="11" x2="12" y2="15" /></svg>,
-    Jobs: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="14" rx="2" /><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" /></svg>,
+    Jobs: <UIIcon name="jobs" />,
     'AI Assistant': <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>,
     'Agent Wallets': <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20" /><circle cx="7" cy="15" r="1.5" /></svg>,
     'Get Test Tokens': <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="4" /></svg>,
@@ -125,6 +126,11 @@ export default function DashboardSidebar({ active }: { active: string }) {
         window.addEventListener('resize', check);
         return () => window.removeEventListener('resize', check);
     }, []);
+
+    useEffect(() => {
+        document.body.classList.toggle('has-mobile-nav', isMobile);
+        return () => document.body.classList.remove('has-mobile-nav');
+    }, [isMobile]);
 
     useEffect(() => {
         fetch('/api/merchant/me')
@@ -195,7 +201,7 @@ export default function DashboardSidebar({ active }: { active: string }) {
             <aside
                 style={{
                     width: compact ? 72 : 220,
-                    minHeight: '100vh',
+                    minHeight: isMobile ? 0 : '100vh',
                     background: '#1f140f',
                     display: 'flex',
                     flexDirection: 'column',
@@ -206,8 +212,8 @@ export default function DashboardSidebar({ active }: { active: string }) {
                     position: isMobile ? 'fixed' : 'sticky',
                     top: 0,
                     left: isMobile ? (open ? 0 : '-280px') : 0,
-                    height: '100vh',
-                    overflow: 'hidden',
+                    height: isMobile ? '100dvh' : '100vh',
+                    overflowY: isMobile ? 'auto' : 'hidden',
                     zIndex: 1000,
                     transition: 'left 0.3s ease',
                     borderRight: '1px solid #2d2015',
@@ -244,7 +250,7 @@ export default function DashboardSidebar({ active }: { active: string }) {
                     </div>}
                 </Link>
 
-                <div data-sidebar-scroll style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
+                <div data-sidebar-scroll style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', paddingBottom: 12 }}>
                 <nav id="merchant-dashboard-navigation" style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
                     {SECTIONS.map((section) => (
                         <div key={section.group} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

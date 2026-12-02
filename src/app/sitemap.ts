@@ -7,5 +7,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
   // `/streams` is never listed: it has no public navigation entry.
   return ['', '/marketplace', '/agents', '/flarehq-jobs', '/terms', '/privacy']
     .filter((path) => !isHrefHidden(path))
-    .map((path) => ({ url: `${base}${path}`, lastModified: new Date('2026-12-01'), changeFrequency: path === '/terms' || path === '/privacy' ? 'monthly' as const : 'weekly' as const, priority: path === '' ? 1 : path === '/terms' || path === '/privacy' ? 0.3 : 0.7 }));
+    .map((path) => ({ url: `${base}${path}`, lastModified: new Date(), changeFrequency: path === '/terms' || path === '/privacy' ? 'monthly' as const : 'weekly' as const, priority: path === '' ? 1 : path === '/terms' || path === '/privacy' ? 0.3 : 0.7 }));
 }

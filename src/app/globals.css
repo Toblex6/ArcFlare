@@ -22,6 +22,12 @@ body {
   overflow-x: hidden;
 }
 
+@media (max-width: 767px) {
+  body.has-mobile-nav main {
+    padding-top: 72px !important;
+  }
+}
+
 /* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
