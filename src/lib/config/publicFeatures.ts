@@ -27,7 +27,7 @@ export const FEATURES = [
   // Core: proven on Arc mainnet, never gated.
   { id: 'checkout', label: 'Merchant checkout (incl. cross-chain from Base)', core: true, pages: ['/checkout'], apis: ['/api/checkout', '/api/agent/status'] },
   { id: 'bridge', label: 'Bridge from Base to Arc', core: true, pages: [], apis: ['/api/cctp'] },
-  { id: 'payment-protection', label: 'Payment protection (FlareHQEscrow)', core: true, pages: ['/escrow', '/escrow-pay', '/escrow-confirm'], apis: ['/api/escrow'] },
+  { id: 'payment-protection', label: 'Escrow (FlareHQEscrow)', core: true, pages: ['/escrow', '/escrow-pay', '/escrow-confirm'], apis: ['/api/escrow'] },
   { id: 'flarehq-jobs', label: 'FlareHQ Jobs', core: true, pages: ['/flarehq-jobs'], apis: ['/api/flarehq-jobs'] },
   { id: 'wallets', label: 'Wallets, send and receive', core: true, pages: ['/consumer'], apis: ['/api/consumer'] },
   { id: 'dashboard', label: 'Dashboard, transactions and analytics', core: true, pages: ['/merchant/dashboard', '/dashboard', '/transactions', '/analytics'], apis: ['/api/merchant'] },
@@ -92,6 +92,11 @@ function matchesPrefix(pathname: string, prefix: string): boolean {
  * /api/agent/status stay public inside a hidden /api/agent family.
  */
 export function featureForPath(pathname: string): { feature: FeatureDefinition; kind: 'page' | 'api' } | null {
+  // Enabling discovery/procurement must not expose dependent ERC-8183 hire
+  // endpoints. These dynamic paths need more than a static prefix match.
+  if (/^\/api\/(?:procurement\/[^/]+\/hire|agents\/[^/]+\/(?:hire|treasury\/hire))(?:\/|$)/.test(pathname)) {
+    return { feature: FEATURES.find((f) => f.id === 'erc8183-jobs')!, kind: 'api' };
+  }
   let best: { feature: FeatureDefinition; kind: 'page' | 'api'; length: number } | null = null;
   for (const feature of FEATURES as readonly FeatureDefinition[]) {
     for (const [kind, prefixes] of [['page', feature.pages], ['api', feature.apis]] as const) {

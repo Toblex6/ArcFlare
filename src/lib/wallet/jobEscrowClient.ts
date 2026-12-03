@@ -16,6 +16,7 @@
 
 import { Contract, JsonRpcProvider, Wallet, type Signer } from "ethers"; // swap for viem equivalents if that's your standard here
 import { getNetworkConfig } from "@/lib/config/network";
+import { MAINNET_PRODUCTION_ROLES } from '../../../scripts/mainnet-roles.mjs';
 
 // ---- Config — fill these in for your actual deployment ----
 
@@ -69,7 +70,14 @@ export function getRelayerSigner(): Signer {
     if (!RELAYER_PRIVATE_KEY) {
       throw new Error("RELAYER_PRIVATE_KEY is not configured");
     }
-    cachedRelayerSigner = new Wallet(RELAYER_PRIVATE_KEY, getProvider());
+    let signer: Wallet;
+    try { signer = new Wallet(RELAYER_PRIVATE_KEY, getProvider()); }
+    catch { throw new Error('RELAYER_PRIVATE_KEY is invalid.'); }
+    if (getNetworkConfig().name === 'mainnet'
+      && signer.address.toLowerCase() !== MAINNET_PRODUCTION_ROLES.relayer.toLowerCase()) {
+      throw new Error('RELAYER_PRIVATE_KEY must derive the allowlisted production relayer on mainnet.');
+    }
+    cachedRelayerSigner = signer;
   }
   return cachedRelayerSigner;
 }

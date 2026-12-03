@@ -60,7 +60,7 @@ async function handleReputationCheck(req: NextRequest): Promise<NextResponse> {
 
   const payments = await prisma.paymentLog.findMany({ where: { senderEmail: agent.scaAddress } });
   const successCount = payments.filter((p) => p.status === "SUCCESS").length;
-  const estimatedScore = payments.length > 0 ? Math.round((successCount / payments.length) * 100) : 0;
+  const estimatedScore = payments.length > 0 ? Math.round((successCount / payments.length) * 100) : null;
 
   return NextResponse.json({
     success: true,
@@ -156,6 +156,17 @@ export async function POST(
       { status: 404 }
     );
   }
+
+  // Dependencies must be ready before withGateway settles a payment.
+  if (endpoint === 'job-status') {
+    const erc8183 = erc8183AddressOr503();
+    if ('response' in erc8183) return erc8183.response;
+  }
+  const query = req.nextUrl.searchParams;
+  const validInput = endpoint === 'agent-lookup'
+    ? /^0x[\da-f]{40}$/i.test(query.get('scaAddress') ?? '')
+    : /^\d+$/.test(query.get(endpoint === 'job-status' ? 'jobId' : 'agentId') ?? '');
+  if (!validInput) return NextResponse.json({ success: false, error: 'A valid resource query is required before payment.' }, { status: 400 });
 
   const protectedHandler = withGateway(
     resourceHandler,

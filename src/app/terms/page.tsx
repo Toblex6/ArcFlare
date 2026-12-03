@@ -5,7 +5,7 @@ export const metadata: Metadata = { title: 'Terms of Service | FlareHQ', descrip
 export default function TermsPage() {
   return <LegalPage title="Terms of Service" updated="November 2026">
     <h2>1. Acceptance.</h2><p>By using FlareHQ ("the Service") you agree to these Terms. If you do not agree, do not use the Service.</p>
-    <h2>2. Service.</h2><p>FlareHQ is a non-custodial stablecoin payment service built on Arc. It lets merchants create checkout links and invoices, accept USDC payments (including cross-chain payments via Circle's CCTP), and use payment protection (escrow), FlareHQ Jobs and related tools.</p>
+    <h2>2. Service.</h2><p>FlareHQ is a non-custodial stablecoin payment service built on Arc. It lets merchants create checkout links and invoices, accept USDC payments (including cross-chain payments via Circle's CCTP), and use escrow, FlareHQ Jobs and related tools.</p>
     <h2>3. Operator.</h2><p>FlareHQ is operated by Temitope Oyalade, trading as FlareHQ, Nigeria.</p>
     <h2>4. Eligibility.</h2><p>You must be at least 18 and legally allowed to use digital asset services where you live. You are responsible for following the laws that apply to you.</p>
     <h2>5. Self-custody.</h2><p>FlareHQ does not hold your funds. You are responsible for your wallet, your credentials, and every transaction you approve, including sending to a wrong address.</p>

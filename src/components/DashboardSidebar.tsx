@@ -41,7 +41,7 @@ const BASE_SECTIONS: NavSection[] = [
         group: 'PAYMENTS',
         items: [
             { label: 'Transactions', href: '/transactions' },
-            { label: 'Payment Protection', href: '/escrow' },
+            { label: 'Escrow', href: '/escrow' },
             { label: 'Nanopayments', href: '/nano' },
             // Streams is intentionally NOT navigable. /streams, its API routes
             // and the deployed ArcFlareStream contract still exist; only the
@@ -86,7 +86,7 @@ const ICONS: Record<string, JSX.Element> = {
     Dashboard: <UIIcon name="dashboard" />,
     Analytics: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M3 3v18h18" /><path d="M7 16l4-6 4 3 5-8" /></svg>,
     Transactions: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>,
-    'Payment Protection': <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6l8-4z" /><path d="M9 12l2 2 4-4" /></svg>,
+    'Escrow': <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6l8-4z" /><path d="M9 12l2 2 4-4" /></svg>,
     Nanopayments: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M8 12h8" /><path d="M12 8v8" /></svg>,
     Marketplace: <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M3 9l1.5-5h15L21 9" /><path d="M3 9h18v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9z" /><path d="M9 13a3 3 0 0 0 6 0" /></svg>,
     'Agent Brain': <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 8v8M8 12h8" /></svg>,
@@ -298,9 +298,9 @@ export default function DashboardSidebar({ active }: { active: string }) {
                                     >
                                         {ICONS[item.label]}
                                         {!compact && <span>{item.label}</span>}
-                                        {!compact && item.label === 'Payment Protection' && incomingCount > 0 && (
+                                        {!compact && item.label === 'Escrow' && incomingCount > 0 && (
                                             <span
-                                                title={`${incomingCount} incoming protected payment${incomingCount === 1 ? '' : 's'} awaiting your confirmation`}
+                                                title={`${incomingCount} incoming escrow${incomingCount === 1 ? '' : 's'} awaiting your confirmation`}
                                                 style={{
                                                     marginLeft: 'auto', minWidth: 18, height: 18, padding: '0 5px',
                                                     borderRadius: 9, background: '#0d7c5f', color: '#fff',

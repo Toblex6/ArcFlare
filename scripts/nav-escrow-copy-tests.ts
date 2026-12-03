@@ -55,7 +55,7 @@ ok("streams page still renders the shared sidebar", read("src/app/streams/page.t
 
 // ── 5. Escrow subtitle uses the current contract name ────────────────────
 const escrowPage = read("src/app/escrow/page.tsx");
-ok("escrow subtitle names FlareHQEscrow", escrowPage.includes("via FlareHQEscrow contract"));
+ok("escrow subtitle keeps the plain delivery sentence", escrowPage.includes("USDC held on {arcName} until delivery is confirmed"));
 ok("escrow subtitle no longer says ArcFlareEscrow", !escrowPage.includes("via ArcFlareEscrow contract"));
 
 console.log(`\n${passed} passed, ${failed} failed`);

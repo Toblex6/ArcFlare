@@ -11,7 +11,7 @@ const TABS = [
     label: 'Businesses',
     title: 'Accept USDC through checkout',
     desc: 'Sign up, get an API key and share a link. Customers pay directly into your wallet, on Arc or from Base. FlareHQ never holds checkout funds.',
-    points: ['Hosted and embedded checkout', 'Payment links and webhooks', 'Payment protection'],
+    points: ['Hosted and embedded checkout', 'Payment links and webhooks', 'Escrow'],
     cta: 'Create a business account',
     href: '/merchant/signup',
   },

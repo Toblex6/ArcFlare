@@ -21,7 +21,7 @@ export default function ApiDocsPage() {
       ],
     },
     {
-      title: 'Payment protection (escrow)',
+      title: 'Escrow',
       summary: 'Funds are held in the FlareHQEscrow contract until they are released to the beneficiary or refunded. A 25 bps fee is taken on release only.',
       endpoints: [
         'POST /api/escrow/create',
@@ -68,7 +68,7 @@ export default function ApiDocsPage() {
         </div>
         <h1 className="text-4xl font-bold leading-tight md:text-6xl">API Reference</h1>
         <p className="mt-6 max-w-3xl text-lg leading-relaxed text-gray-400">
-          The endpoints behind checkout, payment protection, FlareHQ Jobs and the bridge on Arc.
+          The endpoints behind checkout, escrow, FlareHQ Jobs and the bridge on Arc.
           Full request and response details are at docs.flarehq.xyz.
         </p>
       </header>

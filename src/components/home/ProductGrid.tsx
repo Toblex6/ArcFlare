@@ -23,7 +23,7 @@ const PRODUCTS: {
     tag: 'Cross-chain',
   },
   {
-    title: 'Payment protection',
+    title: 'Escrow',
     desc: 'Hold a payment until the work is approved, then release it or refund it. A 0.25% fee applies only on release.',
     href: '/escrow',
     tag: 'Protection',

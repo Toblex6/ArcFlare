@@ -116,7 +116,7 @@ export default function AnalyticsPage() {
                 <div style={{ marginBottom: 28 }}>
                     <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>Analytics</h1>
                     <p style={{ color: "var(--text-secondary)", fontSize: 13, margin: 0 }}>
-                        Revenue, payment links and protected payments, from your own payment records.
+                        Revenue, payment links and escrows, from your own payment records.
                     </p>
                 </div>
 
@@ -148,7 +148,7 @@ export default function AnalyticsPage() {
 
                         {/* ── Escrow ── */}
                         <div style={styles.sectionCard}>
-                            <h3 style={styles.sectionTitle}>Payment Protection</h3>
+                            <h3 style={styles.sectionTitle}>Escrow</h3>
                             <div style={styles.grid}>
                                 <StatCard label="Protected Payments" value={String(data.escrow.totalEscrows)} />
                                 <StatCard label="Total Value Held" value={formatBuckets(data.escrow.valueByCurrency)} />

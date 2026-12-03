@@ -24,7 +24,7 @@ x-api-key: YOUR_API_KEY
       code: 'GET /api/payments/verify/:reference',
     },
     {
-      title: 'Payment protection',
+      title: 'Escrow',
       description: 'Hold a payment in the FlareHQEscrow contract until the work is approved, then release it to the beneficiary or refund it. A 25 bps fee is taken on release only.',
       code: `POST /api/escrow/create
 POST /api/escrow/release

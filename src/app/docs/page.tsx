@@ -13,7 +13,7 @@ export default async function DocsPage() {
           FlareHQ Documentation
         </h1>
         <p className="text-xl text-zinc-400">
-          USDC checkout, payment protection and FlareHQ Jobs on Arc.
+          USDC checkout, escrow and FlareHQ Jobs on Arc.
         </p>
       </header>
 
@@ -37,7 +37,7 @@ export default async function DocsPage() {
           {[
             'Checkout and payment links: hosted or embedded, paid straight to the merchant wallet',
             'Pay from Base: customers pay an Arc checkout with USDC on Base, moved with Circle CCTP',
-            'Payment protection: funds held in FlareHQEscrow until released or refunded, 25 bps fee on release',
+            'Escrow: funds held in FlareHQEscrow until released or refunded, 0.25% fee on release',
             'FlareHQ Jobs: post, apply, select, fund, deliver and approve, with payment on approval',
             'Wallet: send, receive and request USDC, and bridge USDC from Base to Arc',
             'Dashboard: payments, transactions and analytics for merchants',
