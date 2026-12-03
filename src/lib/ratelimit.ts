@@ -5,6 +5,7 @@
 // unlimited). Spend paths use the 'payments' tier via checkRateLimit.
 
 import { NextRequest, NextResponse } from 'next/server';
+import { createHash } from 'node:crypto';
 
 // ── In-memory fallback store for when Upstash is not configured ──────────────
 // Bounded (H12): at most MAX_MEMORY_ENTRIES keys are retained; expired
@@ -76,6 +77,33 @@ export const RATE_LIMITS = {
 } as const;
 
 type RateLimitType = keyof typeof RATE_LIMITS;
+
+// Login limits never use the caller-controlled API-key header. Account keys
+// are hashed and shared across IPs; the last proxy hop prevents a client from
+// rotating the first XFF entry. Render appends the connection IP at its edge.
+export async function checkMerchantLoginLimit(
+  req: NextRequest,
+  scope: 'password' | 'verify' | 'send' | 'cooldown',
+  account?: string,
+): Promise<boolean> {
+  const ip = (req as any).ip || req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
+  const config = scope === 'cooldown' ? { limit: 1, windowMs: 60_000 }
+    : scope === 'send' ? { limit: 5, windowMs: 15 * 60_000 }
+    : { limit: scope === 'password' ? 10 : 20, windowMs: 15 * 60_000 };
+  const key = `merchant-login:${scope}:${account ? 'account' : 'ip'}:${createHash('sha256').update(account || ip).digest('hex')}`;
+  if (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
+    try {
+      const { Ratelimit } = await import('@upstash/ratelimit');
+      const { Redis } = await import('@upstash/redis');
+      const redis = new Redis({ url: process.env.UPSTASH_REDIS_REST_URL, token: process.env.UPSTASH_REDIS_REST_TOKEN });
+      const limiter = new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(config.limit, `${config.windowMs / 1000} s`), prefix: 'arcflare' });
+      return (await limiter.limit(key)).success;
+    } catch {
+      return false; // Auth fails closed if the shared limiter is unavailable.
+    }
+  }
+  return memoryRateLimit(key, config.limit, config.windowMs);
+}
 
 // ── Main rate limit function ──────────────────────────────────────────────────
 export async function checkRateLimit(
