@@ -106,7 +106,7 @@ The snapshot deployer balance covers the two estimates. Re-estimate before each 
 
 ## Owner live-test messages (one feature at a time)
 
-**Escrow — core:** Open `/escrow`; confirm title Escrow, the sentence `USDC held on Arc until delivery is confirmed`, `0.25%`, and `+ Create Escrow`. Open and close the form. This terminology check costs zero; it does not re-prove escrow settlement.
+**Escrow — core:** Open `/escrow`; confirm title Escrow, the sentence `USDC held on Arc until delivery is confirmed`, and `+ Create Escrow`. Open and close the form. Open `/docs` and confirm its Escrow fee wording remains `0.25%`. This terminology check costs zero; it does not re-prove escrow settlement.
 
 **Swap — candidate `swap`:** Sign in to Flow `/consumer`, open Swap, select USDC → EURC, enter `0.01`, request/review the quote and its minimum output, then confirm exactly once. Check the mined receipt and EURC balance increase. Pass only if the configured mainnet V3 router executes and the app verifies the result. Cancel if fees/impact exceed the budget; do not bypass the existing warning/block.
 
