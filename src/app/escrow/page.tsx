@@ -189,7 +189,7 @@ export default function EscrowDashboard() {
         setError(json.error);
       }
     } catch {
-      if (requestId === listRequest.current) setError('Failed to load protected payments.');
+      if (requestId === listRequest.current) setError('Failed to load escrows.');
     } finally {
       if (requestId === listRequest.current) setLoading(false);
     }
@@ -209,7 +209,7 @@ export default function EscrowDashboard() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!wallet?.walletAddress || !wallet?.circleWalletId) {
-      setCreateError('Your account needs a Circle-managed payout wallet to protect payments. Set one up in Settings.');
+      setCreateError('Your account needs a Circle-managed payout wallet to create escrows. Set one up in Settings.');
       return;
     }
     if (!beneficiarySCA || !amount) {
@@ -240,7 +240,7 @@ export default function EscrowDashboard() {
       setShowCreate(false);
       await fetchEscrows();
     } catch (err: any) {
-      setCreateError(err.message || 'Could not create the protected payment.');
+      setCreateError(err.message || 'Could not create the escrow.');
     } finally {
       setCreating(false);
     }
@@ -433,7 +433,7 @@ export default function EscrowDashboard() {
         }
       `}</style>
 
-      <DashboardSidebar active="Payment Protection" />
+      <DashboardSidebar active="Escrow" />
       {pinDialog}
 
       {/* Added minWidth: 0 to prevent flex children (like tables) from pushing the main container past the viewport */}
@@ -453,7 +453,7 @@ export default function EscrowDashboard() {
         >
           <div>
             <h1 style={{ fontSize: 22, fontWeight: 700, color: '#0f172a', margin: '0 0 4px 0' }}>
-              Payment Protection
+              Escrow
             </h1>
             <p style={{ fontSize: 13, color: '#64748b', margin: 0 }}>
               USDC held on {arcName} until delivery is confirmed
@@ -502,7 +502,7 @@ export default function EscrowDashboard() {
                 whiteSpace: 'nowrap',
               }}
             >
-              {showCreate ? '✕ Cancel' : '+ Protect a payment'}
+              {showCreate ? '✕ Cancel' : '+ Create Escrow'}
             </button>
           </div>
         </div>
@@ -531,7 +531,7 @@ export default function EscrowDashboard() {
             }}
           >
             <h3 style={{ fontSize: 14, fontWeight: 700, color: '#0f172a', margin: '0 0 4px' }}>
-              Protect a payment
+              Create Escrow
             </h3>
             <p style={{ fontSize: 12, color: '#94a3b8', margin: '0 0 18px' }}>
               Funds lock from your wallet ({wallet?.walletAddress?.slice(0, 10)}...) until both parties confirm delivery.
@@ -623,11 +623,11 @@ export default function EscrowDashboard() {
             {escrows.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '48px 0' }}>
                 <UIIcon name="protection" style={{ display: 'block', margin: '0 auto 12px', color: 'var(--text-secondary)' }} />
-                <p style={{ color: '#94a3b8', fontSize: 14 }}>No protected payments yet.</p>
+                <p style={{ color: '#94a3b8', fontSize: 14 }}>No escrows yet.</p>
                 <p style={{ color: '#cbd5e1', fontSize: 12, marginTop: 4 }}>
                   {view === 'incoming'
                     ? 'Nobody has held a payment for you yet. When they do, it appears here.'
-                    : 'Click "+ Protect a payment" above to hold your first payment.'}
+                    : 'Click "+ Create Escrow" above to create your first escrow.'}
                 </p>
               </div>
             ) : (

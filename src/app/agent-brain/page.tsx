@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import DashboardSidebar from "@/src/components/DashboardSidebar";
+import { getArcNetworkName } from '@/lib/config/network';
 
 const API_KEY = process.env.NEXT_PUBLIC_DASHBOARD_API_KEY || "";
 // Was hardcoded to "https://flarehq.xyz" — meant every local dev call silently
@@ -108,6 +109,8 @@ function standardBadgeFor(toolName: string): { label: string; color: string } | 
 }
 
 export default function AgentBrainPage() {
+    const mainnet = getArcNetworkName() === 'mainnet';
+    const examples = mainnet ? ['Find agents offering security reviews', 'Discover agents and explain the track records returned by the service'] : EXAMPLE_PROMPTS;
     const [message, setMessage] = useState("");
     const [sessionId, setSessionId] = useState("session-" + Date.now());
     const [loading, setLoading] = useState(false);
@@ -187,12 +190,12 @@ export default function AgentBrainPage() {
                                 FlareHQ Agent Brain
                             </h1>
                             <span style={badgeStyle("#10b981")}>ERC-8004</span>
-                            <span style={badgeStyle("#8b5cf6")}>ERC-8183</span>
+                            {!mainnet && <span style={badgeStyle("#8b5cf6")}>ERC-8183</span>}
                             <span style={badgeStyle("var(--primary)")}>x402 Paid</span>
                         </div>
                         <p style={{ color: "var(--text-secondary)", fontSize: "clamp(12px, 1.2vw, 14px)", margin: 0 }}>
-                            Autonomous agent-to-agent commerce — A2A payments, ERC-8183 escrow jobs, payroll,
-                            subscriptions, cross-chain routing, and ERC-8004 reputation, all driven by natural language.
+                            {mainnet ? 'Discover agents and review their track records with natural-language questions.'
+                                : 'Autonomous agent-to-agent commerce — payments, jobs, payroll, subscriptions, routing and reputation.'}
                         </p>
                     </div>
 
@@ -228,7 +231,7 @@ export default function AgentBrainPage() {
                                     style={{ ...styles.input, height: 90, resize: "vertical" as const }}
                                     value={message}
                                     onChange={(e) => setMessage(e.target.value)}
-                                    placeholder="e.g. Pay 0.1 USDC to 0x954eb... as a test A2A payment"
+                                    placeholder={mainnet ? 'e.g. Find agents offering security reviews' : 'e.g. Pay 0.1 USDC to another agent'}
                                 />
                             </div>
                             <div>
@@ -243,7 +246,7 @@ export default function AgentBrainPage() {
                             <div>
                                 <span style={styles.label}>Try an example</span>
                                 <div style={{ display: "flex", flexWrap: "wrap" as const, gap: 8 }}>
-                                    {EXAMPLE_PROMPTS.map((p) => (
+                                    {examples.map((p) => (
                                         <span
                                             key={p}
                                             style={{

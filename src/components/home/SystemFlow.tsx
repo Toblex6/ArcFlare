@@ -14,14 +14,14 @@ const PILLARS = [
   },
   {
     n: '02',
-    title: 'Protect payments',
+    title: 'Escrow',
     desc: 'Hold a payment until the work is approved, then release it to the recipient or refund it.',
     items: ['Held until approved', 'Release or refund', '0.25% fee, only on release'],
   },
   {
     n: '03',
     title: 'Hire for work',
-    desc: 'Post a job, pick a worker, and pay through a protected payment when the work is accepted.',
+    desc: 'Post a job, pick a worker, and pay through escrow when the work is accepted.',
     items: ['FlareHQ Jobs on web and Telegram', 'Applications and pitches', 'Payment on approval'],
   },
 ];

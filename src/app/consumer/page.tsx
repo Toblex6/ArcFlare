@@ -1902,7 +1902,7 @@ function ConsumerAppInner() {
             <section style={styles.actionsGrid} className="flow-actions-grid">
               <a href="/escrow?view=incoming" style={{ ...styles.actionCard, textDecoration: "none", color: "inherit" }}>
                 <span style={styles.actionIconBadge}><span style={styles.actionIcon}>🔒</span></span>
-                <span style={styles.actionLabel}>Protected payments</span>
+                <span style={styles.actionLabel}>Escrows</span>
                 <span style={styles.actionSub}>Payments held for you until you confirm delivery</span>
               </a>
               <button style={styles.actionCard} onClick={() => goTo("send")}>

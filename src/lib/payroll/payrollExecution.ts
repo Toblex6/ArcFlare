@@ -52,6 +52,7 @@ import { parseEventValue } from "@/lib/contracts/receiptParser";
 import { getRelayerSigner } from "@/lib/wallet/jobEscrowClient";
 import { getArcChain, getNetworkConfig } from "@/lib/config/network";
 import { isGatewayAvailable, requireGatewayChain, GatewayMainnetUnavailableError, gatewayUnavailableBody } from "@/lib/x402-gateway";
+import { assertMainnetOperationContract } from '@/lib/wallet/mainnetOperationGuard';
 
 const PAYROLL_CONTRACT_ADDRESS = process.env.PAYROLL_CONTRACT_ADDRESS ?? "";
 
@@ -246,10 +247,14 @@ export async function fundPayrollViaX402(
 ): Promise<NextResponse> {
   const unavailable = x402UnavailableResponse();
   if (unavailable) return unavailable;
-  // The sweep is unsupported on mainnet even with a verifier configured.
-  // Refuse BEFORE verify/settle, not after the payer has been charged.
+   // Validate Gateway configuration before the payer can be charged.
   if (!isGatewayAvailable()) {
     return NextResponse.json(gatewayUnavailableBody(), { status: 503 });
+  }
+  try {
+    await assertMainnetOperationContract(PAYROLL_CONTRACT_ADDRESS, 'relayer', getRelayerSigner());
+  } catch {
+    return NextResponse.json({ error: 'Payroll replacement contract or relayer is not ready.', code: 'payroll_unavailable' }, { status: 503 });
   }
   const tokenAddress = token ?? getUsdcAddress();
   if (recipients.length === 0) {
@@ -594,6 +599,7 @@ export async function fundPayrollViaX402(
 
 /** Executes an already-funded batch (relayer-signed). */
 export async function executePayrollBatch(batchId: string): Promise<{ txHash: string }> {
+  await assertMainnetOperationContract(PAYROLL_CONTRACT_ADDRESS, 'relayer', getRelayerSigner());
   const payroll = getPayrollContract();
   const tx = await payroll.executeBatch(batchId);
   const receipt = await tx.wait();

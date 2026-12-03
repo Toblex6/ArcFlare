@@ -16,6 +16,7 @@ import { Contract } from "ethers";
 import { getRelayerSigner } from "@/lib/wallet/jobEscrowClient";
 import { prisma } from "@/lib/prisma";
 import { getArcChain } from "@/lib/config/network";
+import { assertMainnetOperationContract } from '@/lib/wallet/mainnetOperationGuard';
 
 const SPEND_LIMIT_CONTRACT_ADDRESS = process.env.SPEND_LIMIT_CONTRACT_ADDRESS ?? "";
 
@@ -145,6 +146,7 @@ export async function ensureAgentDefaultSpendLimit(agentAddress: string): Promis
   }
 
   const contract = getSpendLimitContract();
+  await assertMainnetOperationContract(SPEND_LIMIT_CONTRACT_ADDRESS, 'recorder', getRelayerSigner());
   const limit = await contract.getLimit(agentAddress);
   if (limit?.owner && limit.owner !== ZERO_ADDRESS) {
     if (limit.owner.toLowerCase() !== relayer.toLowerCase()) {
@@ -186,6 +188,7 @@ async function trySetDefaultLimit(
   for (let attempt = 1; attempt <= SUSPENSION_MAX_ATTEMPTS; attempt++) {
     try {
       const contract = getSpendLimitContract();
+      await assertMainnetOperationContract(SPEND_LIMIT_CONTRACT_ADDRESS, 'recorder', getRelayerSigner());
       const cap = BigInt(DEFAULT_AGENT_SPEND_CAP_USDC) * 1_000_000n;
       const tx = await contract.setLimit(agentAddress, cap, BigInt(DEFAULT_AGENT_SPEND_WINDOW_SECONDS));
       await tx.wait();
@@ -246,6 +249,7 @@ export async function checkSpendAllowed(params: SpendCheckParams): Promise<Spend
   }
 
   const contract = getSpendLimitContract();
+  await assertMainnetOperationContract(SPEND_LIMIT_CONTRACT_ADDRESS, 'recorder', getRelayerSigner());
   const wouldExceed: boolean = await contract.wouldExceedLimit(agentAddress, amount);
   if (wouldExceed) {
     const limit = await contract.getLimit(agentAddress);

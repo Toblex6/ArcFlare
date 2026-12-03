@@ -21,6 +21,7 @@ import { x402UnavailableResponse } from "@/lib/x402/availability";
 import { prisma } from "@/lib/prisma";
 import { createPublicClient, http, keccak256, toHex } from "viem";
 import { explorerTxUrl, getNetworkConfig } from "@/lib/config/network";
+import { brainToolAvailable } from '@/lib/agents/brainToolAvailability';
 import {
   getCircleClient,
   waitForTransaction,
@@ -379,6 +380,7 @@ const GROQ_TOOLS = AGENT_TOOLS.map((t) => ({
 
 // ── TOOL EXECUTORS ────────────────────────────────────────────────────────────
 async function executeTool(name: string, input: any, baseUrl: string): Promise<any> {
+  if (!brainToolAvailable(name)) return { error: 'This tool is unavailable on the current network or feature configuration.' };
   const headers = {
     "Content-Type": "application/json",
     "x-api-key": INTERNAL_API_KEY,
@@ -910,7 +912,9 @@ async function runBrain(
   // has been operating with zero context about FlareHQ, its tools, or
   // when to use each one. Restored the full system prompt below.
   const system = `You are FlareHQ's autonomous AI agent — a fully autonomous financial and commerce agent
-registered on ${getNetworkConfig().name === "mainnet" ? "Arc" : "Arc Testnet"} with ERC-8004 identity (Token #${process.env.AGENT_TOKEN_ID || "847277"}).
+registered on ${getNetworkConfig().name === "mainnet" ? "Arc" : "Arc Testnet"} with ERC-8004 identity (Token #${process.env.AGENT_TOKEN_ID || "not configured"}).
+
+Only tools included in this request are available. Do not propose or claim execution of unavailable tools or ERC-8183 hiring on mainnet.
 
 Your owner wallet: ${process.env.AGENT_OWNER_WALLET_ADDRESS || "not set"}
 Your validator wallet: ${process.env.AGENT_VALIDATOR_WALLET_ADDRESS || "not set"}
@@ -989,7 +993,7 @@ IMPORTANT:
           max_tokens: 2048,
           temperature: 0.1,
           messages,
-          tools: GROQ_TOOLS,
+          tools: GROQ_TOOLS.filter((t) => brainToolAvailable(t.function.name)),
           tool_choice: "auto",
         }),
       });
@@ -1140,7 +1144,7 @@ const brainHandler = async (req: NextRequest): Promise<NextResponse> => {
       results,
       sessionId,
       agent: {
-        tokenId: process.env.AGENT_TOKEN_ID || "847277",
+        tokenId: process.env.AGENT_TOKEN_ID || null,
         address: process.env.AGENT_OWNER_WALLET_ADDRESS,
         standard: "ERC-8004",
         network: getNetworkConfig().name === "mainnet" ? "Arc" : "Arc Testnet",
@@ -1178,18 +1182,19 @@ const brainHandler = async (req: NextRequest): Promise<NextResponse> => {
 export async function POST(req: NextRequest) {
   const unavailable = x402UnavailableResponse();
   if (unavailable) return unavailable;
+  if (!GROQ_API_KEY) return NextResponse.json({ success: false, error: 'Reasoning engine is not configured.' }, { status: 503 });
   return withGateway(brainHandler, "$0.002", "/api/agent/brain")(req);
 }
 
 export async function GET() {
   return NextResponse.json({
     agent: "FlareHQ Autonomous Agent Brain",
-    tokenId: process.env.AGENT_TOKEN_ID || "847277",
-    capabilities: AGENT_TOOLS.map((t) => ({
+    tokenId: process.env.AGENT_TOKEN_ID || null,
+    capabilities: AGENT_TOOLS.filter((t) => brainToolAvailable(t.name)).map((t) => ({
       name: t.name,
       description: t.description,
     })),
-    protocols: ["ERC-8004", "ERC-8183", "x402", "Circle CCTP V2"],
+    protocols: getNetworkConfig().name === 'mainnet' ? ['ERC-8004', 'x402'] : ["ERC-8004", "ERC-8183", "x402", "Circle CCTP V2"],
     pricing: { perCall: "$0.002 USDC via x402" },
   });
 }

@@ -12,7 +12,7 @@ export default function FeatureUnavailable() {
     <main style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'var(--background)', color: 'var(--text)', padding: 24, textAlign: 'center' }}>
       <h1 style={{ fontSize: 32, fontWeight: 800, margin: '0 0 8px' }}>Not available yet</h1>
       <p style={{ color: 'var(--text-secondary)', margin: '0 0 24px', maxWidth: 440 }}>
-        This part of FlareHQ isn’t open yet. Checkout, bridging, protected payments and FlareHQ Jobs are ready to use.
+        This part of FlareHQ isn’t open yet. Checkout, bridging, escrow and FlareHQ Jobs are ready to use.
       </p>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
         <Link href="/" style={{ background: 'var(--primary)', color: 'var(--background)', borderRadius: 10, padding: '10px 20px', textDecoration: 'none', fontWeight: 700 }}>Home</Link>

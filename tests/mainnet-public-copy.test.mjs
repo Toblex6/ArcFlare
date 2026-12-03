@@ -56,7 +56,7 @@ test('checkout hero describes direct merchant payment without a fabricated escro
 
 test('product cards list only the features that are public by default', () => {
   const html = text(ProductGrid);
-  for (const value of ['Checkout and payment links', 'Pay from Base', 'Payment protection', 'FlareHQ Jobs', 'Wallet', 'Dashboard and analytics']) {
+  for (const value of ['Checkout and payment links', 'Pay from Base', 'Escrow', 'FlareHQ Jobs', 'Wallet', 'Dashboard and analytics']) {
     assert.ok(html.includes(value), value);
   }
   assert.doesNotMatch(html, DISCLAIMERS);
