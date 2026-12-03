@@ -2,7 +2,7 @@
 // lists. Strip request payloads/headers before errors, traces or breadcrumbs
 // leave any runtime. Security routes never send error/transaction payloads.
 const secretKey = /^(?:pin|newpin|confirmpin|currentpin|oldpin|pinhash|code|codehash|otp|password|authorization|cookie|cookies|setcookie|headers|body|requestbody|data)$/i;
-const privateRoute = /\/api\/consumer\/(?:pin|email|recover)(?:[/?-]|$)/i;
+const privateRoute = /\/api\/(?:consumer\/(?:pin|email|recover)|merchant\/login)(?:[/?-]|$)/i;
 
 export function scrubTelemetry<T>(value: T): T {
   function scrub(input: unknown, depth: number): unknown {

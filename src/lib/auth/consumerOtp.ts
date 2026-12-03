@@ -20,7 +20,7 @@ import { timingSafeEqual } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { generateVerificationCode } from "@/lib/email";
 
-export type ConsumerOtpPurpose = "EMAIL_ATTACH" | "EMAIL_CHANGE" | "RECOVERY" | "EMAIL_LOGIN" | "PIN_RESET";
+export type ConsumerOtpPurpose = "EMAIL_ATTACH" | "EMAIL_CHANGE" | "RECOVERY" | "EMAIL_LOGIN" | "PIN_RESET" | "MERCHANT_LOGIN";
 
 export const CONSUMER_OTP_TTL_MS = 10 * 60_000;
 export const MAX_CONSUMER_OTP_ATTEMPTS = 5;
@@ -51,13 +51,14 @@ export async function issueConsumerOtp(args: {
   email: string;
   purpose: ConsumerOtpPurpose;
   accountId?: string | null;
-}): Promise<{ code: string; expiresAt: Date }> {
+}): Promise<{ code: string; expiresAt: Date; otpId: string }> {
+  if (args.purpose === "MERCHANT_LOGIN" && !args.accountId) throw new Error("Account binding required");
   const code = generateVerificationCode();
   const expiresAt = new Date(Date.now() + CONSUMER_OTP_TTL_MS);
   await (prisma as any).consumerEmailOtp.deleteMany({
     where: { email: args.email, purpose: args.purpose, consumedAt: null },
-  }).catch(() => {});
-  await (prisma as any).consumerEmailOtp.create({
+  }).catch((error: unknown) => { if (args.purpose === "MERCHANT_LOGIN") throw error; });
+  const row = await (prisma as any).consumerEmailOtp.create({
     data: {
       accountId: args.accountId ?? null,
       email: args.email,
@@ -66,21 +67,27 @@ export async function issueConsumerOtp(args: {
       expiresAt,
     },
   });
-  return { code, expiresAt };
+  return { code, expiresAt, otpId: row.id };
 }
 
 export async function verifyConsumerOtp(args: {
   email: string;
   code: string;
   purpose: ConsumerOtpPurpose;
+  accountId?: string;
+  otpId?: string;
 }): Promise<{ ok: true; accountId: string | null } | { ok: false }> {
+  if (args.purpose === "MERCHANT_LOGIN" && (!args.accountId || !args.otpId)) return { ok: false };
   const rows = await (prisma as any).consumerEmailOtp.findMany({
-    where: { email: args.email, purpose: args.purpose, consumedAt: null },
+    where: { email: args.email, purpose: args.purpose, consumedAt: null,
+      ...(args.accountId ? { accountId: args.accountId } : {}),
+      ...(args.otpId ? { id: args.otpId } : {}),
+    },
     orderBy: { createdAt: "desc" },
     take: 1,
   }).catch(() => []);
   const row = rows[0];
-  if (!row || new Date(row.expiresAt).getTime() <= Date.now()) {
+  if (!row || row.attempts >= MAX_CONSUMER_OTP_ATTEMPTS || new Date(row.expiresAt).getTime() <= Date.now()) {
     if (row) {
       await (prisma as any).consumerEmailOtp.delete({ where: { id: row.id } }).catch(() => {});
     }
@@ -128,6 +135,7 @@ export async function verifyConsumerOtp(args: {
         codeHash: expectedHash,
         consumedAt: null,
         expiresAt: { gt: now },
+        attempts: { lt: MAX_CONSUMER_OTP_ATTEMPTS },
       },
     });
     claimed = res?.count ?? 0;

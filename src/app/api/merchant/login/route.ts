@@ -1,7 +1,7 @@
 // src/app/api/merchant/login/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/src/lib/prisma';
-import { checkRateLimit } from '@/src/lib/ratelimit';
+import { checkMerchantLoginLimit } from '@/src/lib/ratelimit';
 import bcrypt from 'bcryptjs';
 import { SignJWT } from 'jose';
 import { requireJwtSecret } from '@/src/lib/auth/secrets';
@@ -9,65 +9,98 @@ import {
   ensureMerchantMainnetWallet,
 } from '@/src/lib/merchant/walletMigration';
 import { WALLET_UPGRADED_MESSAGE } from '@/src/lib/wallets/upgradeGuards';
+import { issueConsumerOtp, verifyConsumerOtp, normalizeEmail } from '@/lib/auth/consumerOtp';
+import { sendConsumerOtpEmail } from '@/lib/email';
+import {
+  MERCHANT_CHALLENGE_COOKIE, MERCHANT_DEVICE_COOKIE, CHALLENGE_MAX_AGE, DEVICE_MAX_AGE,
+  loginCookieOptions, signLoginProof, readLoginProof, proofMatches,
+} from '@/lib/auth/merchantLoginCode';
 
 const JWT_SECRET = requireJwtSecret('MERCHANT_JWT_SECRET');
 
 export async function POST(req: NextRequest) {
-  // Safe login timing diagnostics (Phase 4): per-step durations only — no
-  // email, password, token, wallet secret, or customer data is ever logged.
-  // Correlate with the dashboard's follow-up requests (/api/merchant/me,
-  // /api/payments/all, /api/merchant/platform-fees log their own totals)
-  // to separate "login API slow" from "dashboard follow-ups slow".
-  const reqId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID().slice(0, 8)
-    : Date.now().toString(36);
-  const t0 = Date.now();
-  const elapsed = () => Date.now() - t0;
-  const steps: Record<string, number> = {};
   try {
-    const tRate = Date.now();
-    const { allowed, response: limitResponse } = await checkRateLimit(req, 'default');
-    steps.rateLimitMs = Date.now() - tRate;
-    if (!allowed) return limitResponse;
-
+    // Reject cross-origin submissions before issuing any login cookies.
+    const origin = req.headers.get('origin');
+    if (origin && origin !== new URL(req.url).origin) return invalid();
     const body = await req.json().catch(() => ({}));
-    const { email, password } = body;
+    const action = body?.action ?? 'password';
+    if (!['password', 'verify', 'resend'].includes(action)) return invalid();
+    const scope = action === 'password' ? 'password' : action === 'verify' ? 'verify' : 'send';
+    if (!await checkMerchantLoginLimit(req, scope)) return limited();
 
-    if (!email || !password) {
-      return NextResponse.json(
-        { success: false, error: 'email and password are required.' },
-        { status: 400 }
-      );
+    if (action !== 'password') {
+      const proof = await readLoginProof(req.cookies.get(MERCHANT_CHALLENGE_COOKIE)?.value, 'challenge');
+      if (!proof) return invalid();
+      const merchant = await (prisma as any).merchant.findUnique({ where: { id: proof.sub } });
+      if (!merchant || !merchant.active || !merchant.verified || !proofMatches(proof, merchant)) return invalid();
+      if (!await checkMerchantLoginLimit(req, scope, merchant.email.toLowerCase())) return limited();
+      if (action === 'resend') return await sendChallenge(req, merchant, true);
+      const result = await verifyConsumerOtp({
+        email: merchant.email, purpose: 'MERCHANT_LOGIN', accountId: merchant.id,
+        otpId: proof.otpId, code: typeof body.code === 'string' ? body.code.slice(0, 128) : '',
+      });
+      if (!result.ok || result.accountId !== merchant.id) return invalid();
+      // Re-read after claiming the OTP: password reset/deactivation while the
+      // email was in flight must not create a new session.
+      const current = await (prisma as any).merchant.findUnique({ where: { id: merchant.id } });
+      if (!current || !current.active || !current.verified || !proofMatches(proof, current)) return invalid();
+      const deviceToken = body.rememberDevice !== false ? await signLoginProof(current, 'device') : null;
+      const response = await finishLogin(current);
+      response.cookies.set(MERCHANT_CHALLENGE_COOKIE, '', { ...loginCookieOptions, maxAge: 0 });
+      response.cookies.set(MERCHANT_DEVICE_COOKIE, deviceToken ?? '', {
+        ...loginCookieOptions, maxAge: deviceToken ? DEVICE_MAX_AGE : 0,
+      });
+      return response;
     }
 
+    const email = normalizeEmail(body?.email);
+    if (!await checkMerchantLoginLimit(req, 'password', email ?? 'invalid')) return limited();
+    if (!email || typeof body.password !== 'string' || !body.password || body.password.length > 1024) return invalid();
+    // Signup historically preserved email casing. Keep exact-address login
+    // working for those accounts while sharing one normalized limiter key.
+    const merchant = await (prisma as any).merchant.findUnique({ where: { email: body.email.trim() } });
+    // Equal bcrypt work for unknown accounts; this is a public dummy hash.
+    const valid = await bcrypt.compare(body.password, merchant?.passwordHash ?? '$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy');
+    if (!merchant || !valid || !merchant.verified || !merchant.active) return invalid();
+    const device = await readLoginProof(req.cookies.get(MERCHANT_DEVICE_COOKIE)?.value, 'device');
+    if (proofMatches(device, merchant)) return await finishLogin(merchant);
+    return await sendChallenge(req, merchant);
+  } catch {
+    // ORM/provider exceptions can contain credentials and email bodies.
+    return NextResponse.json({ success: false, error: 'Unable to sign in right now. Please try again.' }, { status: 503 });
+  }
+}
 
-    const tLookup = Date.now();
-    const merchant = await (prisma as any).merchant.findUnique({ where: { email } });
-    steps.lookupMs = Date.now() - tLookup;
-    if (!merchant) {
-      return NextResponse.json(
-        { success: false, error: 'Invalid email or password.' },
-        { status: 401 }
-      );
-    }
+function invalid() {
+  return NextResponse.json({ success: false, error: 'Unable to sign in. Check your details or request a new code.' }, { status: 401 });
+}
+function limited() {
+  return NextResponse.json({ success: false, error: 'Too many requests. Please wait before trying again.' }, { status: 429, headers: { 'Retry-After': '60' } });
+}
 
-    const tBcrypt = Date.now();
-    const valid = await bcrypt.compare(password, merchant.passwordHash);
-    steps.bcryptMs = Date.now() - tBcrypt;
-    if (!valid) {
-      return NextResponse.json({ success: false, error: 'Invalid email or password.' }, { status: 401 });
-    }
+async function sendChallenge(req: NextRequest, merchant: any, ipAlreadyLimited = false) {
+  const account = merchant.email.toLowerCase();
+  if ((!ipAlreadyLimited && !await checkMerchantLoginLimit(req, 'send')) ||
+    (!ipAlreadyLimited && !await checkMerchantLoginLimit(req, 'send', account)) ||
+    !await checkMerchantLoginLimit(req, 'cooldown', account)) return limited();
+  const { code, otpId } = await issueConsumerOtp({ email: merchant.email, purpose: 'MERCHANT_LOGIN', accountId: merchant.id });
+  try {
+    await sendConsumerOtpEmail(merchant.email, code, 'merchant-login');
+  } catch {
+    // Delete only this issuance, never a newer concurrent challenge.
+    await (prisma as any).consumerEmailOtp.deleteMany({ where: { id: otpId } }).catch(() => {});
+    return NextResponse.json({ success: false, error: 'We could not email your sign-in code. Please wait a minute and try again.' }, { status: 503 });
+  }
+  const token = await signLoginProof(merchant, 'challenge', otpId);
+  const response = NextResponse.json({ success: true, requiresCode: true, resendAfter: 60 });
+  response.cookies.set(MERCHANT_CHALLENGE_COOKIE, token, { ...loginCookieOptions, maxAge: CHALLENGE_MAX_AGE });
+  return response;
+}
 
-    if (!merchant.verified) {
-      return NextResponse.json({ success: false, error: 'Please verify your email first.' }, { status: 403 });
-    }
-
-    if (!merchant.active) {
-      return NextResponse.json(
-        { success: false, error: 'Account is deactivated.' },
-        { status: 403 }
-      );
-    }
+async function finishLogin(merchant: any) {
+    const t0 = Date.now();
+    const steps: Record<string, number> = {};
 
     // Returning CIRCLE row: mainnet wallet upgrade check (Step E). Own
     // login only — never bulk, never agents. A clean 404 provisions one
@@ -89,8 +122,8 @@ export async function POST(req: NextRequest) {
             .findUnique({ where: { id: merchant.id } })
             .catch(() => merchant);
         }
-      } catch (e: any) {
-        console.error('[merchant/login] wallet upgrade check failed:', e?.message ?? e);
+      } catch {
+        console.error('[merchant/login] wallet upgrade check failed.');
       }
     }
     steps.walletMs = Date.now() - tWallet;
@@ -126,13 +159,12 @@ export async function POST(req: NextRequest) {
         : Promise.resolve(null)),
     ]);
     steps.signMs = Date.now() - tSign;
-    steps.totalMs = elapsed();
+    steps.totalMs = Date.now() - t0;
     // Durations + non-sensitive shape only (provider, migrated flag). No
     // email, password, token, or wallet address.
     console.log(
-      `[merchant/login] req=${reqId} totalMs=${steps.totalMs} ` +
-        `rateLimitMs=${steps.rateLimitMs} lookupMs=${steps.lookupMs} ` +
-        `bcryptMs=${steps.bcryptMs} walletMs=${steps.walletMs} signMs=${steps.signMs} ` +
+      `[merchant/login] totalMs=${steps.totalMs} ` +
+        `walletMs=${steps.walletMs} signMs=${steps.signMs} ` +
         `provider=${merchant.walletProvider ?? 'none'} migrated=${migrated}`
     );
 
@@ -157,8 +189,4 @@ export async function POST(req: NextRequest) {
     });
 
     return response;
-  } catch (error: any) {
-    console.error('Merchant login error:', error);
-    return NextResponse.json({ success: false, error: 'Internal server error.' }, { status: 500 });
-  }
 }

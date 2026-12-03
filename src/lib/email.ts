@@ -37,9 +37,11 @@ export async function sendVerificationEmail(email: string, businessName: string,
   }
 }
 
-export async function sendConsumerOtpEmail(email: string, code: string, purpose: "attach" | "change" | "recover" | "login" | "pin-reset") {
+export async function sendConsumerOtpEmail(email: string, code: string, purpose: "attach" | "change" | "recover" | "login" | "pin-reset" | "merchant-login") {
   const title =
-    purpose === "pin-reset"
+    purpose === "merchant-login"
+      ? "Confirm your merchant sign-in"
+      : purpose === "pin-reset"
       ? "Reset your FlareHQ payment PIN"
       : purpose === "recover"
       ? "Recover your FlareHQ wallet"
@@ -49,7 +51,9 @@ export async function sendConsumerOtpEmail(email: string, code: string, purpose:
           ? "Confirm your new FlareHQ recovery email"
           : "Confirm your FlareHQ recovery email";
   const intro =
-    purpose === "pin-reset"
+    purpose === "merchant-login"
+      ? "Use this code to sign in to your FlareHQ merchant account from this browser. If this wasn't you, change your password."
+      : purpose === "pin-reset"
       ? "Use this code to reset your payment PIN. Only continue if you requested this change. Any existing security lockout still applies."
       : purpose === "recover"
       ? "Use the code below to sign back in to your FlareHQ consumer wallet on this device."
