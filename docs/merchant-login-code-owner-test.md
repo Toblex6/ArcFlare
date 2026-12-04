@@ -1,5 +1,24 @@
 # Owner acceptance: acne coorp merchant login
 
+## Three-step new-browser check (Job 11)
+
+1. Open a fresh browser profile or a new incognito session at
+   https://flarehq.xyz/merchant/login. Enter the registered merchant email (same
+   casing as registration) and correct password privately. Expect **Check your
+   email**, the six-digit **Sign-in code** field, and no dashboard yet.
+2. Check that merchant's inbox and spam for the FlareHQ code email. Enter its
+   newest six-digit code within 10 minutes. Keep **Remember this device** checked
+   only on a private device. Expect the merchant dashboard. If needed, wait for
+   the 60-second countdown and use **Resend code**, then use only the latest email.
+3. Sign out and sign in again in that same browser with the correct password:
+   expect no new code with device remembering enabled. A separate fresh browser
+   must ask for another emailed code. Wrong credentials should say **Check your
+   email and password**, delivery failure **We couldn't send your code. Please try
+   again.**, and throttling **Too many requests**. Do not alter environment values
+   to simulate failures; these cases have offline coverage.
+
+## Extended checks
+
 Use https://flarehq.xyz/merchant/login and the registered **acne coorp** merchant
 email and current password. Enter credentials and email codes privately in the
 browser; do not paste them into chat, screenshots, logs, or the PR. These checks
@@ -35,6 +54,6 @@ email cooldown. All attempts count. If testing hits **Too many requests**, wait
 15 minutes rather than repeatedly retrying. A consumed code cannot be reused;
 the automated mocked suite also verifies concurrent reuse and account binding.
 
-If an email cannot be delivered, expect **We could not email your sign-in code**
+If an email cannot be delivered, expect **We couldn't send your code. Please try again.**
 and no new session. Do not simulate this by changing Resend credentials or Render
 settings; delivery failures are covered with mocked provider errors.
