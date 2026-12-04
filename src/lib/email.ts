@@ -1,7 +1,8 @@
 import { Resend } from 'resend';
 import { randomInt } from 'node:crypto';
 
-const resend = new Resend(process.env.RESEND_API_KEY!);
+// Construct only when sending: missing email config must not break route loading.
+const getResend = () => new Resend(process.env.RESEND_API_KEY!);
 
 // Fallback updated to FlareHQ
 const FROM_EMAIL = process.env.RESEND_FROM_EMAIL || 'FlareHQ <onboarding@resend.dev>';
@@ -15,7 +16,7 @@ export function generateVerificationCode(): string {
 
 export async function sendVerificationEmail(email: string, businessName: string, code: string) {
   console.log("FROM_EMAIL =", FROM_EMAIL);
-  const { error } = await resend.emails.send({
+  const { error } = await getResend().emails.send({
     from: FROM_EMAIL,
     to: email,
     subject: `${code} is your FlareHQ verification code`, // Updated Subject
@@ -38,6 +39,10 @@ export async function sendVerificationEmail(email: string, businessName: string,
 }
 
 export async function sendConsumerOtpEmail(email: string, code: string, purpose: "attach" | "change" | "recover" | "login" | "pin-reset" | "merchant-login") {
+  // Merchant sign-in must never silently use the development sender fallback.
+  if (purpose === 'merchant-login' && (!process.env.RESEND_API_KEY?.trim() || !process.env.RESEND_FROM_EMAIL?.trim())) {
+    throw new Error('Sign-in email delivery unavailable.');
+  }
   const title =
     purpose === "merchant-login"
       ? "Confirm your merchant sign-in"
@@ -62,7 +67,7 @@ export async function sendConsumerOtpEmail(email: string, code: string, purpose:
         : "Use the code below to attach this email as the recovery method for your FlareHQ wallet.";
   // NOTE: the raw code exists ONLY in this email body — it is never
   // persisted (only its hash), never returned by any API, never logged.
-  const { error } = await resend.emails.send({
+  const { error } = await getResend().emails.send({
     from: FROM_EMAIL,
     to: email,
     subject: `${code} is your FlareHQ code`,
@@ -86,7 +91,7 @@ export async function sendConsumerOtpEmail(email: string, code: string, purpose:
 }
 
 export async function sendPasswordResetEmail(email: string, businessName: string, code: string) {
-  const { error } = await resend.emails.send({
+  const { error } = await getResend().emails.send({
     from: FROM_EMAIL,
     to: email,
     subject: `${code} is your FlareHQ password reset code`,
