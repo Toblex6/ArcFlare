@@ -1,11 +1,13 @@
 // /api/agent/deploy/route.ts
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { PrismaClient } from '@prisma/client';
 import { createCircleClient as initiateDeveloperControlledWalletsClient } from '@/lib/circle/client';
 import { createPublicClient, http, parseAbiItem, decodeEventLog } from 'viem';
 import { getArcChain, explorerTxUrl, getNetworkConfig } from '@/lib/config/network';
 const arcTestnet = getArcChain();
 import { withMerchantAuth, AuthedMerchant } from '@/src/lib/middleware/withMerchantAuth';
+import { AgentDeploymentError, prepareAgentDeployment } from '@/lib/agents/deployCost';
+import { verifyCallerControlsAddress } from '@/lib/wallet/verifyCallerControlsAddress';
 import {
   checkAgentDeployAllowed,
   releaseAgentDeployClaim,
@@ -25,12 +27,18 @@ async function deployAgentHandler(request: Request, merchant: AuthedMerchant) {
   // Fail closed on invalid network configuration (e.g. testnet registry on
   // mainnet) before any wallet or on-chain side effect.
   const IDENTITY_REGISTRY = getNetworkConfig().identityRegistryAddress;
+  let deployKey: string | undefined;
   try {
+    const owner = await (prisma as any).merchant.findUnique({ where: { id: merchant.id }, select: { walletAddress: true } });
+    const controller = owner?.walletAddress ? await verifyCallerControlsAddress(request as NextRequest, owner.walletAddress) : null;
+    if (!controller || controller.type !== 'merchant' || controller.id !== merchant.id) {
+      return NextResponse.json({ error: 'A caller-controlled merchant wallet is required.' }, { status: 403 });
+    }
     const body = await request.json().catch(() => ({}));
     const metadataUri =
       body.metadataUri || 'ipfs://bafkreibdi6623n3xpf7ymk62ckb4bo75o3qemwkpfvp5i25j66itxvsoei';
-    const agentName = body.agentName || 'FlareHQ Autonomous Agent';
-    const ownerNode = body.ownerNode || '0xAgenticNodeOperatorDefaultAddress';
+    let agentName = body.agentName || 'FlareHQ Autonomous Agent';
+    let ownerNode = body.ownerNode || '0xAgenticNodeOperatorDefaultAddress';
     // Gap A fix: populate skills/pricing/description from existing supported input
     // Accepts body.skills (string[] or {name,description}[]), body.pricing ({pricePerRequest|pricePerJob}), body.description
     let skillsInput: any = body.skills ?? body.capabilities ?? null;
@@ -54,13 +62,16 @@ async function deployAgentHandler(request: Request, merchant: AuthedMerchant) {
     // repeated deployment (multiple agents per merchant) up to the budget.
     const idempotencyKey =
       typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : undefined;
+    deployKey = idempotencyKey;
     // Normalized form persisted on the deploy-intent row (same convention as the
     // guard: trim + 120-char cap). The DB-level uniqueness below complements the
     // guard's in-memory claim across instances/restarts.
     const normalizedIdempotencyKey = idempotencyKey
       ? normalizeAgentDeployIdempotencyKey(idempotencyKey)
       : undefined;
-    const deployGate = checkAgentDeployAllowed(merchant.id, idempotencyKey);
+    if (!normalizedIdempotencyKey) return NextResponse.json({ error: 'A stable deployment reference is required.' }, { status: 400 });
+    const existing = await (prisma as any).agentDeployIntent.findFirst({ where: { merchantId: merchant.id, idempotencyKey: normalizedIdempotencyKey } });
+    const deployGate = existing ? checkAgentDeployAllowed(merchant.id, undefined, { minIntervalMs: 0 }) : checkAgentDeployAllowed(merchant.id, idempotencyKey);
     if (!deployGate.allowed) {
       if (deployGate.reason === 'duplicate') {
         // Same-instance replay of an in-progress/completed deploy. Surface the
@@ -103,30 +114,6 @@ async function deployAgentHandler(request: Request, merchant: AuthedMerchant) {
       );
     }
 
-    // 0b. DB-level idempotency backstop (the guard above is in-memory, so two
-    // concurrent instances / a restart can both pass it for the same key). A
-    // persisted intent proves this key already progressed past wallet
-    // provisioning — refuse BEFORE creating another Circle wallet set. This is
-    // the deploy-side half of "no second wallet set / no duplicate register";
-    // the recovery endpoint never provisions anything.
-    if (normalizedIdempotencyKey) {
-      const existingIntent = await (prisma as any).agentDeployIntent.findFirst({
-        where: { merchantId: merchant.id, idempotencyKey: normalizedIdempotencyKey },
-        select: { id: true, status: true, registerTxHash: true },
-      });
-      if (existingIntent) {
-        const replayBody: Record<string, unknown> = {
-          error:
-            existingIntent.status === 'COMPLETED'
-              ? 'Duplicate agent deploy — this idempotency key already completed.'
-              : 'Duplicate agent deploy — replay of an in-progress request.',
-          replayed: true,
-        };
-        if (existingIntent.registerTxHash) replayBody.txHash = existingIntent.registerTxHash;
-        return NextResponse.json(replayBody, { status: 409 });
-      }
-    }
-
     // 1. Initialize Circle Client
     if (!process.env.CIRCLE_API_KEY || !process.env.CIRCLE_ENTITY_SECRET) {
       // Terminal failure BEFORE any wallet or on-chain side effect — free the
@@ -139,92 +126,30 @@ async function deployAgentHandler(request: Request, merchant: AuthedMerchant) {
       entitySecret: process.env.CIRCLE_ENTITY_SECRET!,
     });
 
-    // 2. Provision Wallet Set
-    const walletSet = await circleClient.createWalletSet({
-      name: `${agentName} Wallet Set`,
-    });
-
-    const walletSetId = walletSet.data?.walletSet?.id;
-    if (!walletSetId) {
-      // No wallets or on-chain side effects yet — free the idempotency claim
-      // so a retry with the same key is not treated as a replay.
-      releaseAgentDeployClaim(merchant.id, idempotencyKey);
-      return NextResponse.json(
-        { error: 'Failed to initialize Circle Wallet Set' },
-        { status: 500 }
-      );
-    }
-
-    // 3. Create SCA Wallets
-    const walletsResponse = await circleClient.createWallets({
-      blockchains: [getNetworkConfig().circleBlockchain as any],
-      count: 2,
-      walletSetId: walletSetId,
-      accountType: 'SCA',
-    });
-
-    const ownerWallet = walletsResponse.data?.wallets?.[0];
-    const validatorWallet = walletsResponse.data?.wallets?.[1];
-
-    if (!ownerWallet || !validatorWallet || !ownerWallet.address) {
-      // Wallets may have been provisioned but none is usable; nothing moved
-      // on-chain. Free the claim so a retry with the same key is possible
-      // (retry provisions a fresh wallet set — pre-existing behavior).
-      releaseAgentDeployClaim(merchant.id, idempotencyKey);
-      return NextResponse.json({ error: 'Failed to provision SCA wallets' }, { status: 500 });
-    }
-
-    // 3.5 Persist the SERVER-SIDE DEPLOY INTENT BEFORE the on-chain register.
-    // Every field is server-derived (authenticated merchantId + the Circle
-    // responses above) — never client-supplied. This is the authoritative
-    // merchant → wallet-set → SCA binding that lets /api/agent/deploy/recover
-    // later prove ownership of an orphaned registration WITHOUT trusting a
-    // client-supplied walletSetId/ownerAddress/tokenId and WITHOUT weakening
-    // getCallerControlledAddresses(). The row stays recoverable even if the
-    // register response is lost or token extraction later fails.
-    let deployIntentId: string;
-    try {
-      const deployIntent = await (prisma as any).agentDeployIntent.create({
-        data: {
-          merchantId: merchant.id,
-          walletSetId: walletSetId,
-          ownerSca: ownerWallet.address,
-          validatorSca: validatorWallet.address,
-          circleWalletId: ownerWallet.id ?? null,
-          ...(normalizedIdempotencyKey
-            ? { idempotencyKey: normalizedIdempotencyKey }
-            : {}),
-          status: 'PROVISIONING',
-        },
-      });
-      deployIntentId = deployIntent.id;
-    } catch (e: any) {
-      if (e?.code === 'P2002') {
-        // A concurrent instance created the intent first (the guard is
-        // in-memory) — refuse rather than provision a second wallet set.
-        return NextResponse.json(
-          { error: 'Duplicate agent deploy — replay of an in-progress request.', replayed: true },
-          { status: 409 }
-        );
-      }
-      throw e;
-    }
+    const prepared = await prepareAgentDeployment({ store: (prisma as any).agentDeployIntent, circle: circleClient,
+      merchantId: merchant.id, key: normalizedIdempotencyKey, network: getNetworkConfig(),
+      cap: process.env.AGENT_REGISTRATION_MAX_COST_USDC ?? '0.10',
+      input: { agentName, ownerNode, metadataUri, skillsInput, pricingInput, descriptionInput },
+      confirmation: body.action === 'register' ? { confirmed: body.confirmed, quoteId: body.quoteId } : undefined });
+    if (prepared.needsConfirmation) return NextResponse.json({ success: true, needsConfirmation: true,
+      quote: prepared.quote, agentName: prepared.intent.deployment.input.agentName,
+      ownerAddress: prepared.intent.ownerSca, idempotencyKey: normalizedIdempotencyKey });
+    if (prepared.pending) return NextResponse.json({ error: 'Deployment already submitted. Use recovery; no second registration was created.',
+      status: prepared.intent.status, txHash: prepared.intent.registerTxHash, replayed: true }, { status: 409 });
+    const deployIntentId = prepared.intent.id;
+    const walletSetId = prepared.intent.walletSetId;
+    const ownerWallet = { id: prepared.intent.circleWalletId, address: prepared.intent.ownerSca };
+    const validatorWallet = { address: prepared.intent.validatorSca };
+    const frozen = prepared.intent.deployment.input;
+    agentName = frozen.agentName; ownerNode = frozen.ownerNode;
+    skillsInput = frozen.skillsInput; pricingInput = frozen.pricingInput; descriptionInput = frozen.descriptionInput;
     const markIntent = (patch: Record<string, unknown>) =>
       (prisma as any).agentDeployIntent
         .update({ where: { id: deployIntentId }, data: patch })
         .catch(() => {});
 
-    // 4. Register identity via Contract Execution using Circle's SDK engine
-    const registerTx = await circleClient.createContractExecutionTransaction({
-      walletAddress: ownerWallet.address!,
-      blockchain: getNetworkConfig().circleBlockchain as any,
-      contractAddress: IDENTITY_REGISTRY as `0x${string}`,
-      abiFunctionSignature: 'register(string)',
-      abiParameters: [metadataUri],
-      fee: { type: 'level', config: { feeLevel: 'MEDIUM' } },
-    });
-
-    const txId = registerTx.data?.id;
+    // The cost-capped, owner-confirmed call is submitted once by the staged helper.
+    const txId = prepared.txId;
     if (!txId) {
       // Circle never accepted a registration for this intent — no on-chain tx
       // exists to recover, so the intent is terminal (still safely preserved,
@@ -343,8 +268,7 @@ async function deployAgentHandler(request: Request, merchant: AuthedMerchant) {
         // failures here are the difference between "registration failed" and
         // "the chain is unreachable", and operators need that distinction.
         console.warn(
-          `[agent/deploy] tokenId log scan attempt ${attempt}/3 failed for ${txHash}:`,
-          e?.message ?? e
+          `[agent/deploy] tokenId log scan attempt ${attempt}/3 failed for ${txHash}.`
         );
       }
       if (!tokenId && attempt < 3) await sleep(1500 * attempt);
@@ -395,7 +319,7 @@ async function deployAgentHandler(request: Request, merchant: AuthedMerchant) {
           walletSetId: walletSetId,
           validatorSca: validatorWallet.address,
           ownerNode: ownerNode,
-          metadataURI: metadataUri,
+          metadataURI: frozen.metadataUri,
           status: 'ACTIVE_AGENT_PROVISIONED',
           merchantId: merchant.id,
           ...(descriptionInput ? { description: descriptionInput } : {}),
@@ -447,8 +371,10 @@ async function deployAgentHandler(request: Request, merchant: AuthedMerchant) {
       },
     });
   } catch (error: any) {
-    console.error('❌ API Error [FlareHQ Deploy]:', error);
-    return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
+    releaseAgentDeployClaim(merchant.id, deployKey);
+    // Provider errors may contain credentials or request headers. Never serialize them.
+    const safe = error instanceof AgentDeploymentError;
+    return NextResponse.json({ error: safe ? error.message : 'Agent deployment unavailable. Retry with the same deployment reference.' }, { status: 400 });
   }
 }
 

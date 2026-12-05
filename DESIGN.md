@@ -7,3 +7,13 @@ Focus the code field on entry; announce errors and resend feedback. Keep the
 remember-device choice on by default, explain the 30-day duration and shared
 device risk, and expose resend cooldown and a return to password login.
 No decorative motion is needed in this security flow.
+
+# Agent registration cost confirmation
+
+Keep the Agent Hub's existing surface, text and primary-color tokens. Place the
+estimated USDC fee and configured cap above the action, followed by an explicit
+confirmation checkbox. Include first-transaction smart-wallet overhead and a
+25% buffer. An over-cap quote exposes only refresh; it cannot submit registration.
+Use plain, immediate status changes with an aria-live announcement. Retain the
+deployment reference across retries and page reloads; route other creation entry
+points here so every owner reviews the same confirmation form.

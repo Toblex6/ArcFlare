@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { generateVerificationCode, sendPasswordResetEmail } from '@/lib/email';
 import { checkRateLimit } from '@/lib/ratelimit';
+import { findMerchantByEmail, normalizeMerchantEmail } from '@/lib/auth/merchantEmail';
 
 const CODE_TTL_MINUTES = 15;
 
@@ -11,12 +12,12 @@ export async function POST(req: NextRequest) {
     const { allowed, response: limitResponse } = await checkRateLimit(req, 'withdraw');
     if (!allowed) return limitResponse;
 
-    const { email } = await req.json();
+    const email = normalizeMerchantEmail((await req.json()).email);
     if (!email) {
       return NextResponse.json({ success: false, error: 'Email is required.' }, { status: 400 });
     }
 
-    const merchant = await (prisma as any).merchant.findUnique({ where: { email } });
+    const merchant = await findMerchantByEmail((prisma as any).merchant, email);
 
     // Always return success, whether or not the email exists — otherwise
     // this endpoint becomes a way to enumerate registered merchant emails.
@@ -25,12 +26,12 @@ export async function POST(req: NextRequest) {
       const resetCodeExpiresAt = new Date(Date.now() + CODE_TTL_MINUTES * 60 * 1000);
 
       await (prisma as any).merchant.update({
-        where: { email },
+        where: { id: merchant.id },
         data: { resetCode, resetCodeExpiresAt, resetCodeAttempts: 0 },
       });
 
-      await sendPasswordResetEmail(email, merchant.businessName, resetCode).catch((e) => {
-        console.error('[forgot-password] Email send failed:', e.message);
+      await sendPasswordResetEmail(email, merchant.businessName, resetCode).catch(() => {
+        console.error('[forgot-password] Email send failed.');
       });
     }
 
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest) {
       message: 'If an account exists for that email, a reset code has been sent.',
     });
   } catch (error: any) {
-    console.error('Forgot password error:', error);
+    console.error('Forgot password unavailable.');
     return NextResponse.json({ success: false, error: 'Something went wrong.' }, { status: 500 });
   }
 }

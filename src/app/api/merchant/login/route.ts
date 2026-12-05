@@ -11,6 +11,7 @@ import {
 import { WALLET_UPGRADED_MESSAGE } from '@/src/lib/wallets/upgradeGuards';
 import { issueConsumerOtp, verifyConsumerOtp, normalizeEmail } from '@/lib/auth/consumerOtp';
 import { sendConsumerOtpEmail } from '@/lib/email';
+import { findMerchantByEmail } from '@/lib/auth/merchantEmail';
 import {
   MERCHANT_CHALLENGE_COOKIE, MERCHANT_DEVICE_COOKIE, CHALLENGE_MAX_AGE, DEVICE_MAX_AGE,
   loginCookieOptions, signLoginProof, readLoginProof, proofMatches, isMerchantLoginOrigin,
@@ -55,9 +56,7 @@ export async function POST(req: NextRequest) {
     const email = normalizeEmail(body?.email);
     if (!await checkMerchantLoginLimit(req, 'password', email ?? 'invalid')) return limited();
     if (!email || typeof body.password !== 'string' || !body.password || body.password.length > 1024) return invalidCredentials();
-    // Signup historically preserved email casing. Keep exact-address login
-    // working for those accounts while sharing one normalized limiter key.
-    const merchant = await (prisma as any).merchant.findUnique({ where: { email: body.email.trim() } });
+    const merchant = await findMerchantByEmail((prisma as any).merchant, email);
     // Equal bcrypt work for unknown accounts; this is a public dummy hash.
     const valid = await bcrypt.compare(body.password, merchant?.passwordHash ?? '$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy');
     if (!merchant || !valid || !merchant.verified || !merchant.active) return invalidCredentials();

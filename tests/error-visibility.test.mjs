@@ -177,7 +177,7 @@ test('agent deploy/recover RPC retries warn per attempt', () => {
 // ── 8. Login timing diagnostics carry no sensitive data ─────────────────────
 test('merchant login/me timing logs carry durations only', () => {
   const login = read('src/app/api/merchant/login/route.ts');
-  assert.ok(login.includes('[merchant/login] req='), 'login must log a correlated timing line');
+  assert.ok(login.includes('[merchant/login] totalMs='), 'login must log its sanitized timing line');
   assertNoSecrets('src/app/api/merchant/login/route.ts', login);
   const me = read('src/app/api/merchant/me/route.ts');
   assert.ok(me.includes('[merchant/me] totalMs='), 'me must log its timing line');

@@ -23,6 +23,7 @@ const MIGRATION_SQL_PATH = path.join(
 );
 
 const src = readFileSync(ROUTE_PATH, 'utf8');
+const costSrc = readFileSync(path.join(here, '..', 'src', 'lib', 'agents', 'deployCost.ts'), 'utf8');
 const schema = readFileSync(SCHEMA_PATH, 'utf8');
 const migrationSql = readFileSync(MIGRATION_SQL_PATH, 'utf8');
 
@@ -74,13 +75,13 @@ test('route: deploy persists walletSetId + validatorSca from authoritative flow 
   assert.ok(persistBlock.includes('walletSetId: walletSetId'), 'must persist walletSetId from the provisioned wallet set');
   assert.ok(persistBlock.includes('validatorSca: validatorWallet.address'), 'must persist validatorSca from the provisioned validator wallet');
   // Authoritative sources unchanged: walletSetId comes from createWalletSet, validator from the 2-wallet batch.
-  assert.ok(src.includes('createWalletSet'), 'wallet-set provisioning must be unchanged');
-  assert.ok(src.includes('count: 2'), 'two-wallet (owner + validator) provisioning must be unchanged');
-  assert.ok(src.includes('const walletSetId = walletSet.data?.walletSet?.id'), 'walletSetId source must be unchanged');
+  assert.ok(costSrc.includes('createWalletSet'), 'wallet-set provisioning must be preserved');
+  assert.ok(costSrc.includes('count: 2'), 'two-wallet (owner + validator) provisioning must be preserved');
+  assert.ok(costSrc.includes('const walletSetId = set.data?.walletSet?.id'), 'walletSetId must come from Circle');
 });
 
 test('route: existing deployment identity behavior is unchanged', () => {
-  assert.ok(src.includes("abiFunctionSignature: 'register(string)'"), 'ERC-8004 register call must be unchanged');
+  assert.ok(costSrc.includes("abiFunctionSignature: 'register(string)'"), 'ERC-8004 register call must be unchanged');
   assert.ok(src.includes("status: 'ACTIVE_AGENT_PROVISIONED'"), 'ACTIVE status must be unchanged');
   assert.ok(src.includes('tokenId: tokenId'), 'real tokenId persistence must be unchanged');
   const guardIdx = src.indexOf('if (!tokenId)');

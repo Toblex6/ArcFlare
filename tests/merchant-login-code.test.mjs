@@ -39,6 +39,7 @@ function setup(options = {}) {
     'next/server': { NextResponse: MockResponse },
     '@/lib/prisma': { prisma: { consumerEmailOtp: otpDb, merchant: {
       findUnique: async ({ where }) => matches(merchant, where) ? { ...merchant } : null,
+      findMany: async ({ where }) => merchant.email.toLowerCase() === where.email.equals.toLowerCase() ? [{ ...merchant }] : [],
       update: async ({ data }) => { for (const [k, v] of Object.entries(data)) merchant[k] = v?.increment ? (merchant[k] ?? 0) + v.increment : v; return { ...merchant }; },
     } } },
     '@/lib/auth/secrets': { requireJwtSecret: () => { if (options.missingSecret) throw new Error('Missing signing config'); return key; }, tryJwtSecret: () => key },
@@ -53,6 +54,7 @@ function setup(options = {}) {
     console: Object.fromEntries(['log', 'error', 'warn', 'debug', 'info'].map((k) => [k, (...args) => logs.push(args)])),
   });
   const otp = compile('src/lib/auth/consumerOtp.ts'); stubs['@/lib/auth/consumerOtp'] = otp;
+  stubs['@/lib/auth/merchantEmail'] = compile('src/lib/auth/merchantEmail.ts');
   const proofs = loadTypescript('src/lib/auth/merchantLoginCode.ts', stubs, { process: { env: { NODE_ENV: 'production', NEXT_PUBLIC_BASE_URL: 'https://example.test' } } }); stubs['@/lib/auth/merchantLoginCode'] = proofs;
   const { POST } = compile('src/app/api/merchant/login/route.ts');
   const { resolveMerchant } = compile('src/lib/middleware/withMerchantAuth.ts');
@@ -71,6 +73,17 @@ function setup(options = {}) {
   };
 }
 function noSession(response) { assert.equal(response.cookies.values.has('merchant_token'), false); }
+
+test('mixed-case legacy email supports lowercase login, forgot and reset without rewriting the row', async () => {
+  const s = setup({ merchant: { email: 'Legacy.Owner@Example.Test' } });
+  const response = await s.post({ email: '  LEGACY.OWNER@example.test ', password: s.privateValues()[0] });
+  assert.equal(response.status, 200); assert.equal((await response.json()).requiresCode, true); noSession(response);
+  const forgot = await s.forgot.POST(s.request({ email: 'legacy.owner@EXAMPLE.test' }));
+  assert.equal(forgot.status, 200);
+  // Controlled in-memory issuance; never outbound email or live credentials.
+  const reset = await s.reset.POST(s.request({ email: 'LEGACY.OWNER@example.test', code: s.merchant.resetCode, newPassword: 'synthetic-new-password' }));
+  assert.equal(reset.status, 200); assert.equal(s.merchant.email, 'Legacy.Owner@Example.Test');
+});
 
 test('new browser needs email code and performs no wallet work/session issuance', async () => {
   const s = setup({ merchant: { walletProvider: 'CIRCLE', circleWalletId: 'mock-wallet' } });

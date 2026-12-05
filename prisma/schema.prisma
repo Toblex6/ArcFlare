@@ -129,6 +129,7 @@ model AgentDeployIntent {
   idempotencyKey String? // normalized deploy-guard reference, when the client supplied one
   status         String    @default("PROVISIONING") // PROVISIONING | PENDING_IDENTITY_CONFIRMATION | COMPLETED | FAILED
   registerTxHash String? // on-chain register tx once Circle confirms it
+  deployment     Json? // frozen registration input, fee quote, provider request references
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @default(now()) @updatedAt
 

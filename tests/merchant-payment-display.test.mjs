@@ -19,6 +19,7 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf
 const noop = () => {};
 const plain = ({ children }) => React.createElement('div', null, children);
 const chart = ({ children }) => React.createElement('svg', null, children);
+const UIIcon = ({ name }) => React.createElement('svg', { 'data-icon': name, 'aria-hidden': 'true' });
 const Link = ({ children, ...props }) => React.createElement('a', props, children);
 const Image = (props) => React.createElement('img', props);
 
@@ -82,7 +83,7 @@ const dashboardStates = {
   metrics: { totalVolume: 0.01, volumeByCurrency: { USDC: 0.01, EURC: 0 }, successRate: 20, totalTransactions: 5 },
 };
 const dashboardDeps = {
-  DashboardSidebar: () => null, Image, PaymentStatusBadge, countPaymentStatuses, isFeatureEnabled,
+  DashboardSidebar: () => null, Image, UIIcon, PaymentStatusBadge, countPaymentStatuses, isFeatureEnabled,
   displayChain: (chain) => chain,
   AreaChart: chart, ResponsiveContainer: plain,
   Area: () => null, XAxis: () => null, YAxis: () => null,
@@ -97,7 +98,7 @@ const renderTransactions = (rows) => renderToStaticMarkup(React.createElement(
   }),
 ));
 const sidebar = (states, writes = []) => componentForRender('src/components/DashboardSidebar.tsx', states, {
-  Image, Link, isHrefHidden, useNetwork: () => ({ label: 'Arc', isTestnet: false }),
+  Image, Link, UIIcon, isHrefHidden, useNetwork: () => ({ label: 'Arc', isTestnet: false }),
 }, writes);
 
 for (const [category, codes] of Object.entries({

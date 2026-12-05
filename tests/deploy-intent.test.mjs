@@ -36,6 +36,7 @@ const CONTROLS = path.join(here, '..', 'src', 'lib', 'wallet', 'verifyCallerCont
 const schema = readFileSync(SCHEMA_PATH, 'utf8');
 const migrationSql = readFileSync(MIGRATION_SQL_PATH, 'utf8');
 const deploySrc = readFileSync(DEPLOY_ROUTE, 'utf8');
+const costSrc = readFileSync(path.join(here, '..', 'src', 'lib', 'agents', 'deployCost.ts'), 'utf8');
 const recoverSrc = readFileSync(RECOVER_ROUTE, 'utf8');
 const controlsSrc = readFileSync(CONTROLS, 'utf8');
 
@@ -103,34 +104,30 @@ test('migration: additive-only, new table, no unrelated table/column changes', (
 });
 
 // ── Deploy route: intent is persisted BEFORE the register, server-derived ────
-test('deploy route: deploy intent is created after wallet provisioning and BEFORE the ERC-8004 register', () => {
-  const idxWallets = deploySrc.indexOf('createWallets');
-  const idxIntent = deploySrc.indexOf('agentDeployIntent.create');
-  const idxRegister = deploySrc.indexOf('createContractExecutionTransaction');
+test('deploy flow: durable intent reservation precedes wallet provisioning and registration', () => {
+  const idxWallets = costSrc.indexOf('circle.createWallets');
+  const idxIntent = costSrc.indexOf('store.create');
+  const idxRegister = costSrc.indexOf('createContractExecutionTransaction');
   assert.ok(idxWallets !== -1 && idxIntent !== -1 && idxRegister !== -1, 'all anchors present');
-  assert.ok(idxWallets < idxIntent, 'intent must be persisted AFTER wallets exist');
+  assert.ok(idxIntent < idxWallets, 'intent must reserve provider idempotency references BEFORE provisioning');
   assert.ok(idxIntent < idxRegister, 'intent must be persisted BEFORE the register tx');
 });
 
 test('deploy route: intent binds only SERVER-derived values to the authenticated merchant', () => {
-  const intentCreateBlock = deploySrc.slice(
-    deploySrc.indexOf('agentDeployIntent.create'),
-    deploySrc.indexOf('agentDeployIntent.create') + 900
-  );
-  assert.ok(intentCreateBlock.includes('merchantId: merchant.id'), 'merchantId from auth, never body');
-  assert.ok(intentCreateBlock.includes('walletSetId: walletSetId'), 'walletSetId from Circle response');
-  assert.ok(intentCreateBlock.includes('ownerSca: ownerWallet.address'), 'ownerSca from Circle response');
-  assert.ok(intentCreateBlock.includes('validatorSca: validatorWallet.address'), 'validatorSca from Circle response');
-  assert.ok(intentCreateBlock.includes('status: \'PROVISIONING\''), 'initial status PROVISIONING');
-  assert.ok(!intentCreateBlock.includes('body.walletSetId') && !intentCreateBlock.includes('body.merchantId'),
+  assert.ok(deploySrc.includes('merchantId: merchant.id'), 'merchantId from auth, never body');
+  assert.ok(costSrc.includes('const where = { merchantId, idempotencyKey: key }'), 'intent scoped to authenticated merchant');
+  assert.ok(costSrc.includes('ownerSca: owner.address'), 'ownerSca from Circle response');
+  assert.ok(costSrc.includes('validatorSca: validator.address'), 'validatorSca from Circle response');
+  assert.ok(costSrc.includes("status: 'PROVISIONING'"), 'initial status PROVISIONING');
+  assert.ok(!costSrc.includes('body.walletSetId') && !costSrc.includes('body.merchantId'),
     'no client-supplied binding may be persisted');
 });
 
 test('deploy route: idempotency key is normalized and DB-deduped before provisioning', () => {
   assert.ok(deploySrc.includes('normalizeAgentDeployIdempotencyKey'), 'guard normalizer imported');
   assert.ok(deploySrc.includes('idempotencyKey: normalizedIdempotencyKey'), 'intent stores normalized key');
-  const preflightIdx = deploySrc.indexOf('agentDeployIntent.findFirst');
-  const createWalletSetIdx = deploySrc.indexOf('createWalletSet');
+  const preflightIdx = costSrc.indexOf('store.findFirst');
+  const createWalletSetIdx = costSrc.indexOf('createWalletSet');
   assert.ok(preflightIdx !== -1 && preflightIdx < createWalletSetIdx,
     'DB-level duplicate intent check must run before a new Circle wallet set');
 });
@@ -158,8 +155,8 @@ test('deploy route: status lifecycle transitions are present', () => {
 test('deploy route: guard semantics unchanged and ownership gate not weakened', () => {
   assert.ok(deploySrc.includes('checkAgentDeployAllowed(merchant.id'), 'guard still keyed on auth merchant');
   assert.ok(!deploySrc.includes('checkAgentDeployAllowed(body'), 'guard never keyed on client input');
-  assert.ok(!deploySrc.includes('verifyCallerControlsAddress'),
-    'deploy route must not import the caller-control gate');
+  assert.ok(deploySrc.includes('verifyCallerControlsAddress') && deploySrc.includes('if (!controller'),
+    'merchant wallet control is proven before identity-sensitive work');
   assert.ok(!/ownerWallet\s*\|\|\s*\w/.test(deploySrc), 'no fallback wallet substitution');
   assert.ok(!deploySrc.includes('ERC8004-FALLBACK') && !deploySrc.includes('FALLBACK-'), 'no fallback identity');
 });
