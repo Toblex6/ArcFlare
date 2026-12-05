@@ -3,13 +3,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { checkRateLimit } from '@/lib/ratelimit';
+import { findMerchantByEmail, normalizeMerchantEmail } from '@/lib/auth/merchantEmail';
 
 export async function POST(req: NextRequest) {
   try {
     const { allowed, response: limitResponse } = await checkRateLimit(req, 'withdraw');
     if (!allowed) return limitResponse;
 
-    const { email, code, newPassword } = await req.json();
+    const body = await req.json();
+    const { code, newPassword } = body;
+    const email = normalizeMerchantEmail(body.email);
     if (!email || !code || !newPassword) {
       return NextResponse.json(
         { success: false, error: 'email, code, and newPassword are required.' },
@@ -23,7 +26,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const merchant = await (prisma as any).merchant.findUnique({ where: { email } });
+    const merchant = await findMerchantByEmail((prisma as any).merchant, email);
 
     // Same code/expiry/match check regardless of which part fails, so a
     // caller can't distinguish "wrong email" from "wrong code" by timing
@@ -47,7 +50,7 @@ export async function POST(req: NextRequest) {
           burnData.resetCodeExpiresAt = null;
         }
         await (prisma as any).merchant
-          .update({ where: { email }, data: burnData })
+          .update({ where: { id: merchant.id }, data: burnData })
           .catch(() => {});
       }
       return NextResponse.json(
@@ -62,7 +65,7 @@ export async function POST(req: NextRequest) {
     // token (the middleware rejects tokens whose sessionVersion claim is
     // stale), so a stolen pre-reset cookie dies at the reset boundary.
     await (prisma as any).merchant.update({
-      where: { email },
+      where: { id: merchant.id },
       data: {
         passwordHash,
         resetCode: null,
@@ -77,7 +80,7 @@ export async function POST(req: NextRequest) {
       message: 'Password updated. You can log in with your new password now.',
     });
   } catch (error: any) {
-    console.error('Reset password error:', error);
+    console.error('Reset password unavailable.');
     return NextResponse.json({ success: false, error: 'Something went wrong.' }, { status: 500 });
   }
 }

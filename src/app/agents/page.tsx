@@ -121,12 +121,19 @@ export default function AgentsPage() {
 
   // Deploy state — this tab is the single primary deployment/setup flow.
   // Duplicate protection stays server-side (idempotency guard + deploy-intent
-  // uniqueness); the client only sends a fresh idempotency key per attempt and
-  // disables the button while a deploy is in flight.
+  // uniqueness); the client retains the reference through estimates, confirmation
+  // and retries, and disables the button while a request is in flight.
   const [deploying, setDeploying] = useState(false);
   const [deployResult, setDeployResult] = useState<any>(null);
   const [deployError, setDeployError] = useState<string | null>(null);
   const [deployName, setDeployName] = useState('FlareHQ Autonomous Agent');
+  const [deployQuote, setDeployQuote] = useState<any>(null);
+  const [deployConfirmed, setDeployConfirmed] = useState(false);
+  const [deployReference, setDeployReference] = useState<string | null>(null);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('tab') === 'deploy') setActiveTab('deploy');
+    setDeployReference(sessionStorage.getItem('agent-deploy-reference'));
+  }, []);
   const [deployWasDuplicate, setDeployWasDuplicate] = useState(false);
   const [deployWasPending, setDeployWasPending] = useState(false);
   const [deployPendingTx, setDeployPendingTx] = useState<string | null>(null);
@@ -280,18 +287,26 @@ export default function AgentsPage() {
     setDeployWasPending(false);
     setDeployPendingTx(null);
     try {
+      const idempotencyKey = deployReference || sessionStorage.getItem('agent-deploy-reference') || newDeployIdempotencyKey();
+      sessionStorage.setItem('agent-deploy-reference', idempotencyKey);
+      setDeployReference(idempotencyKey);
       const res = await fetch('/api/agent/deploy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           agentName: deployName,
           metadataUri: 'ipfs://bafkreibdi6623n3xpf7ymk62ckb4bo75o3qemwkpfvp5i25j66itxvsoei',
-          // Fresh key per attempt: replays dedupe server-side (409), distinct
-          // deploys provision normally — no "max 1 agent" cap client-side.
-          idempotencyKey: newDeployIdempotencyKey(),
+          idempotencyKey,
+          action: deployQuote && deployConfirmed ? 'register' : 'estimate',
+          confirmed: deployConfirmed,
+          quoteId: deployQuote?.quoteId,
         }),
       });
       const data = await res.json();
+      if (data.needsConfirmation) {
+        setDeployName(data.agentName); setDeployQuote(data.quote); setDeployConfirmed(false); setDeploying(false);
+        return;
+      }
       if (!data.success) {
         const kind = classifyDeployResult(res.status, data);
         setDeployWasDuplicate(kind.duplicate);
@@ -304,6 +319,8 @@ export default function AgentsPage() {
       // 404ing, pre-fix) showed a JSON.parse error banner next to the
       // success one.
       setDeployResult(data);
+      sessionStorage.removeItem('agent-deploy-reference');
+      setDeployReference(null); setDeployQuote(null); setDeployConfirmed(false);
     } catch (e: any) {
       setDeployError(e.message);
       setDeploying(false);
@@ -1586,16 +1603,28 @@ export default function AgentsPage() {
             </h3>
             <p style={{ color: 'var(--text-secondary)', fontSize: 12, margin: '0 0 20px' }}>
               Creates a Circle SCA wallet and registers an ERC-8004 identity on {arcName}.
-              This is the primary setup flow — every attempt carries a fresh idempotency
-              key and server-side duplicate protection stays authoritative.
+              Provision the wallet and estimate first, then confirm registration. Retrying uses the same wallet and deployment reference.
             </p>
-            <span style={S.label}>Agent Name</span>
+            <label style={S.label} htmlFor="deploy-agent-name">Agent Name</label>
             <input
+              id="deploy-agent-name"
               style={S.input}
               value={deployName}
+              disabled={!!deployReference}
               onChange={(e) => setDeployName(e.target.value)}
               placeholder="My Autonomous Agent"
             />
+            <div aria-live="polite" style={{ fontSize: 12, marginBottom: 12, overflowWrap: 'anywhere' }}>
+              <p>Estimated registration cost: {deployQuote ? `${deployQuote.estimatedCostUSDC} USDC` : 'Estimate required'}</p>
+              <p>Registration cap: {deployQuote ? `${deployQuote.capUSDC} USDC` : 'Loaded with the estimate (default 0.10 USDC)'}</p>
+              {deployQuote && <p>Includes smart-wallet first-transaction overhead and a 25% buffer. The wallet’s gas payer covers the registration fee.</p>}
+              {deployQuote && !deployQuote.underCap && <p role="alert">Estimate is at or above the cap. Registration is blocked; the wallet is retained.</p>}
+              {deployQuote?.underCap && <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                <input type="checkbox" checked={deployConfirmed} onChange={e => setDeployConfirmed(e.target.checked)} />
+                I confirm registration with an estimated cost of {deployQuote.estimatedCostUSDC} USDC, below the {deployQuote.capUSDC} USDC cap.
+              </label>}
+              {deployReference && <p>Deployment reference: {deployReference}</p>}
+            </div>
             {(() => {
               const ctl = deployControlView({
                 deploying,
@@ -1609,7 +1638,7 @@ export default function AgentsPage() {
                     disabled={ctl.disabled}
                     onClick={deployAgent}
                   >
-                    {deploying ? `Deploying to ${arcName}...` : '⚡ Deploy Agent'}
+                    {deploying ? 'Processing...' : deployQuote && deployConfirmed ? 'Confirm and register agent' : deployQuote ? 'Refresh cost estimate' : 'Provision wallet and estimate cost'}
                   </button>
                   {ctl.hint && (
                     <p style={{ color: 'var(--text-secondary)', fontSize: 11, margin: '8px 0 0' }}>

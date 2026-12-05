@@ -5,6 +5,7 @@ import { checkRateLimit } from '@/src/lib/ratelimit';
 import { generateVerificationCode, sendVerificationEmail } from '@/src/lib/email';
 import bcrypt from 'bcryptjs';
 import { isAddress } from 'viem';
+import { findMerchantByEmail, normalizeMerchantEmail } from '@/lib/auth/merchantEmail';
 
 const CODE_TTL_MINUTES = 10;
 
@@ -14,7 +15,8 @@ export async function POST(req: NextRequest) {
     if (!allowed) return limitResponse;
 
     const body = await req.json().catch(() => ({}));
-    const { email, businessName, password, walletProvider, externalAddress } = body;
+    const { businessName, password } = body;
+    const email = normalizeMerchantEmail(body.email);
 
     if (!email || !businessName || !password) {
       return NextResponse.json(
@@ -39,7 +41,7 @@ export async function POST(req: NextRequest) {
     // can actually be proven.
     const walletFields = { walletProvider: 'CIRCLE', walletAddress: null, circleWalletId: null };
 
-    const existing = await (prisma as any).merchant.findUnique({ where: { email } });
+    const existing = await findMerchantByEmail((prisma as any).merchant, email);
 
     if (existing && existing.verified) {
       return NextResponse.json(
@@ -54,8 +56,8 @@ export async function POST(req: NextRequest) {
 
     const merchant = existing
       ? await (prisma as any).merchant.update({
-        where: { email },
-        data: { businessName, passwordHash, verificationCode, verificationCodeExpiresAt, ...walletFields },
+        where: { id: existing.id },
+        data: { email, businessName, passwordHash, verificationCode, verificationCodeExpiresAt, ...walletFields },
       })
       : await (prisma as any).merchant.create({
         data: {
@@ -78,7 +80,7 @@ export async function POST(req: NextRequest) {
       email: merchant.email,
     });
   } catch (error: any) {
-    console.error('Merchant signup error:', error);
+    console.error('Merchant signup unavailable.');
     return NextResponse.json({ success: false, error: 'Internal server error.' }, { status: 500 });
   }
 }

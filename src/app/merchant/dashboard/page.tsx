@@ -394,31 +394,7 @@ export default function MerchantDashboard() {
   };
 
   const triggerAgentLifecycle = async () => {
-    setIsDeploying(true);
-    setDeploymentError(null);
-    try {
-      const res = await fetch("/api/agent/deploy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          agentName: "DeFi Arbitrage Agent v1.0",
-          metadataUri: "ipfs://bafkreibdi6623n3xpf7ymk62ckb4bo75o3qemwkpfvp5i25j66itxvsoei",
-          // Fresh key per attempt so the server-side deploy guard can dedupe
-          // accidental double-submits; the Agent Hub tab remains the primary flow.
-          idempotencyKey:
-            typeof crypto !== "undefined" && "randomUUID" in crypto
-              ? crypto.randomUUID()
-              : `deploy-${Date.now().toString(36)}`,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || data.error) throw new Error(data.error || "Agent deployment failed.");
-      setDeployedAgent(data);
-    } catch (err: any) {
-      setDeploymentError(err.message || "Failed to deploy agent.");
-    } finally {
-      setIsDeploying(false);
-    }
+    window.location.assign('/agents?tab=deploy');
   };
 
   useEffect(() => {
