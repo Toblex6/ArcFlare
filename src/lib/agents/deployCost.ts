@@ -119,7 +119,15 @@ export async function prepareAgentDeployment({ store, circle, merchantId, key, i
     const refreshed = await circle.estimateContractExecutionFee({ source: { walletId: intent.circleWalletId },
       contractAddress: call.contractAddress, abiFunctionSignature: call.abiFunctionSignature, abiParameters: call.abiParameters });
     const current = registrationCost(feeEstimateOf(refreshed), cap);
-    if (!current.underCap || units(current.estimatedCostUSDC) > units(quote.estimatedCostUSDC)) throw new AgentDeploymentError('Registration estimate increased. Estimate again before confirming. No registration submitted.');
+    const confirmedCost = units(quote.estimatedCostUSDC);
+    const refreshedCost = units(current.estimatedCostUSDC);
+    // Gas prices move between the owner's confirmation and submission. Allow a
+    // bounded increase while still under the cap; a larger jump needs a fresh
+    // owner confirmation (estimate again). Never submit at or above the cap.
+    const maxIncrease = confirmedCost / 2n;
+    if (!current.underCap || refreshedCost > confirmedCost + maxIncrease) {
+      throw new AgentDeploymentError('Registration estimate increased beyond the confirmed tolerance. Estimate again before confirming. No registration submitted.');
+    }
     const claim = await store.updateMany({ where: { id: intent.id, status: 'AWAITING_COST_CONFIRMATION', deployment: { equals: deployment } }, data: { status: 'REGISTERING' } });
     if (claim.count !== 1) throw new AgentDeploymentError('Registration already in progress. Retry with the same deployment reference.');
     intent.status = 'REGISTERING';

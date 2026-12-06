@@ -81,6 +81,13 @@ test('no confirmation, stale quote, foreign quote, expired quote and fee increas
   }
   const s = setup(); await assert.rejects(s.run({ confirmation: { confirmed: true } }), /Estimate/); assert.equal(s.counts.wallets, 0);
 });
+test('bounded gas-price increase under the cap still submits once after confirmation', async () => {
+  const s = setup(); const result = await s.run(); const confirm = confirmation(result);
+  s.setFee(fee('0.0125')); // +25% buffered estimate, still under cap
+  const first = await s.run({ confirmation: confirm });
+  assert.ok(first.txId); assert.equal(s.counts.registrations, 1);
+});
+
 test('malformed fee or explicitly invalid SCA overhead fails closed', async () => {
   for (const value of [{ medium: { networkFee: '0.01' } }, fee('-1'), fee('NaN'), fee('0'), { ...fee(), verificationGasLimit: '0' }]) {
     const s = setup(); s.setFee(value); await assert.rejects(s.run()); assert.equal(s.counts.registrations, 0);
@@ -162,7 +169,7 @@ test('fallback cap, expiry, stale consent and refreshed price failures submit no
     const s = setup(); s.setFee({ medium: { maxFee: kind === 'at-cap' ? '50' : kind === 'above-cap' ? '51' : '10' } });
     const result = await s.run();
     const extra = { confirmation: confirmation(result) };
-    if (kind === 'increase') s.setFee({ medium: { maxFee: '11' } });
+    if (kind === 'increase') s.setFee({ medium: { maxFee: '20' } });
     if (kind === 'malformed-refresh') s.setFee({ medium: { maxFee: 'NaN' } });
     if (kind === 'expired') extra.now = NOW + 120001;
     if (kind === 'foreign') extra.confirmation.quoteId = 'foreign';
