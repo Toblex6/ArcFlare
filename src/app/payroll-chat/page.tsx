@@ -21,6 +21,7 @@ import Image from "next/image";
 import { parsePayrollCommand, extractPartialAdd, EXAMPLE_COMMANDS, FREQUENCY_TO_DAYS, Frequency, ParsedIntent } from "@/lib/payrollChatParser";
 import { useSecurePinDialog } from "@/components/SecurePinDialog";
 import { runPayrollChat, type PayrollChatReceipt } from "@/lib/payrollChatRun";
+import { classifyPayrollSession, selectPayrollAccount, payrollDraftKey, loadPayrollDraft, savePayrollDraft, type PayrollAccount, type PayrollSession, type PayrollSelection } from "@/lib/payrollChatIdentity";
 
 interface Contractor {
   name: string;
@@ -37,12 +38,6 @@ interface ChatMessage {
 }
 
 type Receipt = PayrollChatReceipt;
-
-type Identity =
-  | { kind: "consumer"; walletAddress: string }
-  | { kind: "merchant"; walletAddress: string | null; businessName: string }
-  | { kind: "none" }
-  | { kind: "checking" };
 
 const NAV_ITEMS: { view: string; label: string; icon: string }[] = [
   { view: "home", label: "Home", icon: "🏠" },
@@ -89,8 +84,60 @@ const FONT_IMPORT = `
 `;
 
 export default function PayrollChatPage() {
+  const [selection, setSelection] = useState<PayrollSelection | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    const hint = new URLSearchParams(window.location.search).get("account");
+    const readSession = async (kind: "merchant" | "consumer"): Promise<PayrollSession> => {
+      try {
+        const res = await fetch(kind === "merchant" ? "/api/merchant/me" : "/api/consumer/session", { cache: "no-store" });
+        return classifyPayrollSession(kind, res.status, await res.json());
+      } catch {
+        return { state: "error", message: `Could not verify your ${kind} session. Retry before continuing; no other account has been selected.` };
+      }
+    };
+    setSelection(null);
+    (async () => {
+      const missing: PayrollSession = { state: "missing" };
+      // An explicit hint never probes or falls back to the other session.
+      const [merchant, consumer] = await Promise.all([
+        hint === null || hint === "merchant" ? readSession("merchant") : missing,
+        hint === null || hint === "consumer" ? readSession("consumer") : missing,
+      ]);
+      if (!cancelled) setSelection(selectPayrollAccount(hint, merchant, consumer));
+    })();
+    return () => { cancelled = true; };
+  }, [attempt]);
+
+  if (selection?.kind === "selected") {
+    // Keyed workspace unmounts all chat, pending-add, receipts and draft state
+    // on account changes; no old-account async state can enter a new account.
+    return <PayrollWorkspace key={payrollDraftKey(selection.account)} identity={selection.account} />;
+  }
+  return (
+    <main className="flareHQ flow-app" style={styles.page}>
+      <style>{FONT_IMPORT}</style>
+      <section style={styles.flowCard}>
+        <h1 style={styles.title}>Payroll Assistant</h1>
+        {!selection ? <p role="status">Verifying payroll account...</p> : selection.kind === "choose" ? <>
+          <h2 style={styles.flowTitle}>Pay from:</h2>
+          {selection.accounts.map((account) => <button key={account.kind} style={{ ...styles.secondaryButton, marginBottom: 12, overflowWrap: "anywhere" }}
+            onClick={() => window.location.assign(`/payroll-chat?account=${account.kind}`)}>
+            {account.name} {account.kind === "merchant" ? "merchant vault" : "personal Flow wallet"} {account.walletAddress}
+          </button>)}
+        </> : <>
+          <p role="alert">{selection.message}</p>
+          <button style={styles.secondaryButton} onClick={() => setAttempt((n) => n + 1)}>Retry account check</button>
+          <p><a href="/merchant/login">Sign in as merchant</a> · <a href="/consumer">Sign in as consumer</a></p>
+        </>}
+      </section>
+    </main>
+  );
+}
+
+function PayrollWorkspace({ identity }: { identity: PayrollAccount }) {
   const router = useRouter();
-  const [identity, setIdentity] = useState<Identity>({ kind: "checking" });
   const [darkMode, setDarkMode] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
     { role: "assistant", text: "Hi! I'm your payroll assistant. Try: \"Add flare 0xAbC123... as a contractor at 2 USDC monthly\" — or just say hi." },
@@ -109,74 +156,31 @@ export default function PayrollChatPage() {
   // ── Draft persistence (localStorage, account-scoped) ────────────────────
   // Chat working state only — NEVER authorization. The actual payout is
   // still authorized server-side by the caller's own credential.
-  const accountKey =
-    identity.kind === "merchant"
-      ? `merchant:${identity.businessName}`
-      : identity.kind === "consumer"
-        ? `consumer:${identity.walletAddress}`
-        : null;
+  const accountKey = payrollDraftKey(identity);
+  const [hydratedKey, setHydratedKey] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!accountKey) return;
-    try {
-      const raw = localStorage.getItem(`flarehq:payroll-chat:v1:${accountKey}`);
-      if (raw) {
-        const saved = JSON.parse(raw);
-        if (Array.isArray(saved.contractors)) setContractors(saved.contractors);
-        if (saved.schedule) setSchedule(saved.schedule);
-        if (saved.scheduleIntervalDays != null) setScheduleIntervalDays(saved.scheduleIntervalDays);
-      }
-    } catch { /* non-fatal — chat still works fresh */ }
+    const saved = loadPayrollDraft(() => localStorage, accountKey);
+    setContractors(saved.contractors);
+    setSchedule(saved.schedule);
+    setScheduleIntervalDays(saved.scheduleIntervalDays);
+    setHydratedKey(accountKey);
   }, [accountKey]);
 
   useEffect(() => {
-    if (!accountKey) return;
-    try {
-      localStorage.setItem(
-        `flarehq:payroll-chat:v1:${accountKey}`,
-        JSON.stringify({ contractors, schedule, scheduleIntervalDays })
-      );
-    } catch { /* quota/private-mode — non-fatal */ }
-  }, [accountKey, contractors, schedule, scheduleIntervalDays]);
+    savePayrollDraft(() => localStorage, accountKey, hydratedKey, { contractors, schedule, scheduleIntervalDays });
+  }, [accountKey, hydratedKey, contractors, schedule, scheduleIntervalDays]);
 
   useEffect(() => {
-    const saved = localStorage.getItem("flow-theme");
-    if (saved === "dark") setDarkMode(true);
+    try { if (localStorage.getItem("flow-theme") === "dark") setDarkMode(true); } catch { /* private mode */ }
   }, []);
   useEffect(() => {
-    localStorage.setItem("flow-theme", darkMode ? "dark" : "light");
+    try { localStorage.setItem("flow-theme", darkMode ? "dark" : "light"); } catch { /* private mode */ }
   }, [darkMode]);
 
   useEffect(() => {
     scrollRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
-
-  // ── Who is opening this page? ──────────────────────────────────────────
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      // Consumer session first (Flow users land here from the bottom nav).
-      try {
-        const res = await fetch("/api/consumer/session");
-        const data = await res.json();
-        if (!cancelled && data.success && data.account?.walletAddress) {
-          setIdentity({ kind: "consumer", walletAddress: data.account.walletAddress });
-          return;
-        }
-      } catch { /* fall through */ }
-      // Merchant dashboard session.
-      try {
-        const res = await fetch("/api/merchant/me");
-        const data = await res.json();
-        if (!cancelled && data.success && data.merchant) {
-          setIdentity({ kind: "merchant", walletAddress: data.merchant.walletAddress || null, businessName: data.merchant.businessName });
-          return;
-        }
-      } catch { /* fall through */ }
-      if (!cancelled) setIdentity({ kind: "none" });
-    })();
-    return () => { cancelled = true; };
-  }, []);
 
   const addMessage = (role: "user" | "assistant", text: string) => {
     setMessages((prev) => [...prev, { role, text }]);
@@ -212,6 +216,7 @@ export default function PayrollChatPage() {
   // ── Chat send ────────────────────────────────────────────────────────────
   const handleSend = async () => {
     if (!input.trim() || sendingRef.current) return;
+    if (hydratedKey !== accountKey) return;
     sendingRef.current = true;
     const userText = input.trim();
     addMessage("user", userText);
@@ -239,6 +244,7 @@ export default function PayrollChatPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          account: identity.kind,
           message: userText,
           contractors,
           schedule,
@@ -248,6 +254,12 @@ export default function PayrollChatPage() {
         }),
         signal: AbortSignal.timeout(20000),
       });
+      if (res.status === 401 || res.status === 403) {
+        addMessage("assistant", `Sign in as ${identity.kind} again before continuing. No payroll was run.`);
+        sendingRef.current = false;
+        setSending(false);
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         if (data.success) {
@@ -337,7 +349,7 @@ export default function PayrollChatPage() {
           // Real balance — same on-chain lookup the Telegram /balance command
           // uses (getUsdcBalance), served by the payroll-assistant route.
           try {
-            const res = await fetch(`/api/merchant/payroll-assistant?vaultAddress=${encodeURIComponent(vaultAddress)}`, {
+            const res = await fetch(`/api/merchant/payroll-assistant?account=${identity.kind}&vaultAddress=${encodeURIComponent(vaultAddress)}`, {
               signal: AbortSignal.timeout(15000),
             });
             const data = await res.json();
@@ -376,10 +388,6 @@ export default function PayrollChatPage() {
         }
 
         case "run_payroll": {
-          if (identity.kind === "none") {
-            addMessage("assistant", "Please connect a wallet (Flow) or log in to your merchant dashboard first, then come back.");
-            break;
-          }
           if (contractors.length === 0) {
             addMessage("assistant", "You haven't added anyone yet. Try: \"Add Manny 0xAbC123... as a contractor at 2 USDC monthly\"");
             break;
@@ -389,7 +397,7 @@ export default function PayrollChatPage() {
             break;
           }
 
-          addMessage("assistant", `Running payroll for ${contractors.length} contractor(s) from ${vaultAddress.slice(0, 10)}...`);
+          addMessage("assistant", `Running payroll for ${contractors.length} contractor(s) from ${vaultAddress} · ${identity.kind === "merchant" ? "Merchant vault" : "Personal wallet"} · ${identity.name}`);
           addMessage("assistant", contractors.map((c) => `• ${c.name}: ${c.amount} USDC`).join("\n"));
 
           const run = await runPayrollChat(identity.kind === "consumer" ? "consumer" : "merchant", contractors, { fetch, requestPin });
@@ -438,35 +446,6 @@ export default function PayrollChatPage() {
   };
 
   // ── Shells ───────────────────────────────────────────────────────────────
-  if (identity.kind === "checking") {
-    return (
-      <main className="flareHQ flow-app" style={styles.page} data-theme={darkMode ? "dark" : "light"}>
-        <style>{FONT_IMPORT}</style>
-        <p style={{ ...styles.eyebrow, textAlign: "center" }}>Loading...</p>
-      </main>
-    );
-  }
-
-  if (identity.kind === "none") {
-    return (
-      <main className="flareHQ flow-app" style={styles.page} data-theme={darkMode ? "light" : "light"}>
-        <style>{FONT_IMPORT}</style>
-        <div style={styles.flowCard}>
-          <h1 style={styles.title}>Payroll Assistant</h1>
-          <p style={styles.sub}>Chat your payroll — powered by FlareHQ's payroll & scheduled payments</p>
-          <p style={{ fontSize: 14, color: "var(--flow-text-muted)", lineHeight: 1.6 }}>
-            Connect a Flow wallet to run payroll from your own wallet, or log in to your
-            merchant dashboard to pay a team. This page adapts to whoever opens it.
-          </p>
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-            <button style={styles.primaryButton} onClick={() => router.push("/consumer")}>Open Flow</button>
-            <button style={styles.secondaryButton} onClick={() => router.push("/merchant/login")}>Merchant login</button>
-          </div>
-        </div>
-      </main>
-    );
-  }
-
   // Merchant shell — matches the merchant dashboard (dark) tone.
   if (identity.kind === "merchant") {
     return (
@@ -475,8 +454,8 @@ export default function PayrollChatPage() {
         <header style={{ padding: "18px 20px", borderBottom: "1px solid #2d2015", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
           <div>
             <h1 style={{ fontSize: 17, fontWeight: 700, margin: 0 }}>Payroll Assistant</h1>
-            <p style={{ fontSize: 12, color: "#6b5a45", margin: "2px 0 0 0" }}>
-              {identity.businessName} · vault {vaultAddress ? `${vaultAddress.slice(0, 8)}...${vaultAddress.slice(-6)}` : "not set"}
+            <p style={{ fontSize: 12, color: "#a89985", margin: "2px 0 0 0", overflowWrap: "anywhere" }}>
+              Merchant vault · {identity.name} · {vaultAddress}
             </p>
           </div>
           <button onClick={() => router.push("/merchant/dashboard")} style={{ background: "#1a1410", border: "1px solid #2d2015", borderRadius: 8, padding: "6px 12px", color: "#c8975a", fontSize: 12, cursor: "pointer" }}>
@@ -496,12 +475,12 @@ export default function PayrollChatPage() {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !sending) handleSend(); }}
             placeholder="Type a payroll command..."
-            disabled={sending}
+            disabled={sending || hydratedKey !== accountKey}
           />
           <button
             style={{ padding: "0 20px", borderRadius: 12, border: "none", background: sending ? "#6b5a45" : "#c8975a", color: "#0e0b08", fontWeight: 700, fontSize: 14, cursor: "pointer" }}
             onClick={handleSend}
-            disabled={sending}
+            disabled={sending || hydratedKey !== accountKey}
           >
             {sending ? "..." : "Send"}
           </button>
@@ -524,10 +503,8 @@ export default function PayrollChatPage() {
           <button style={styles.themeToggle} onClick={() => setDarkMode((d) => !d)} title={darkMode ? "Switch to light mode" : "Switch to dark mode"}>
             {darkMode ? "☀️" : "🌙"}
           </button>
-          <span style={styles.walletPill} title={vaultAddress}>
-            {vaultAddress.slice(0, 6)}...{vaultAddress.slice(-4)}
-          </span>
         </div>
+        <p style={{ fontSize: 12, width: "100%", margin: "4px 0", overflowWrap: "anywhere" }}>Personal wallet · {identity.name} · {vaultAddress}</p>
       </header>
 
       <div style={styles.contentArea}>
@@ -549,9 +526,9 @@ export default function PayrollChatPage() {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && !sending) handleSend(); }}
               placeholder="Type a payroll command..."
-              disabled={sending}
+              disabled={sending || hydratedKey !== accountKey}
             />
-            <button style={styles.sendButton} onClick={handleSend} disabled={sending}>
+            <button style={styles.sendButton} onClick={handleSend} disabled={sending || hydratedKey !== accountKey}>
               {sending ? "..." : "Send"}
             </button>
           </div>
