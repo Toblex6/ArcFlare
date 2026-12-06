@@ -239,7 +239,7 @@ function setupPage(run) {
   let runCalls = 0;
   let scheduleCalls = 0;
   const deps = {
-    input: 'run payroll', sendingRef: lock,
+    input: 'run payroll', sendingRef: lock, hydratedKey: 'consumer:test', accountKey: 'consumer:test',
     addMessage: (role, text) => messages.push({ role, text }),
     setInput: () => {}, setSending: (value) => sending.push(value),
     extractPartialAdd: () => null, setPendingAdd: () => {}, pendingAdd: null,

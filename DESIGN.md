@@ -17,3 +17,12 @@ confirmation checkbox. Include first-transaction smart-wallet overhead and a
 Use plain, immediate status changes with an aria-live announcement. Retain the
 deployment reference across retries and page reloads; route other creation entry
 points here so every owner reviews the same confirmation form.
+
+# Payroll Chat account selection
+
+Preserve the existing merchant and Flow shells. An explicit `account` URL hint
+selects only the matching authenticated session; without a hint, show a chooser
+when both sessions exist. Show the account name, account type and full wallet
+address before payroll actions. Verification errors block entry and offer retry,
+never silently switch accounts. Drafts use versioned account-type/stable-ID keys,
+hydrate before saving, and never import legacy name- or wallet-keyed drafts.

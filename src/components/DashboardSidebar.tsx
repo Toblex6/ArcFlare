@@ -58,7 +58,7 @@ const BASE_SECTIONS: NavSection[] = [
         group: 'PAYROLL',
         items: [
             { label: 'Batch Payroll', href: '/payroll' },
-            { label: 'Payroll Chat', href: '/payroll-chat' },
+            { label: 'Payroll Chat', href: '/payroll-chat?account=merchant' },
             { label: 'Scheduled Payroll', href: '/scheduled' },
         ],
     },

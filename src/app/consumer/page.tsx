@@ -1097,7 +1097,7 @@ function ConsumerAppInner() {
     resetActionState();
     if (!isViewVisible(v)) return;
     if (v === "payroll-chat") {
-      router.push("/payroll-chat");
+      router.push("/payroll-chat?account=consumer");
       return;
     }
     setView(v);

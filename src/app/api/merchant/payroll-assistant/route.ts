@@ -32,24 +32,24 @@ import { getUsdcBalance } from '@/lib/wallet/usdcBalance';
 // The payroll chat is reachable from BOTH sides of the product:
 //   - merchants (dashboard cookie or x-api-key) — full payroll
 //   - consumers (Flow session cookie) — their own wallet as the "vault"
-// resolveCaller never falls through silently: a caller that presented no
-// valid credential gets null and the route 401s.
-async function resolveCaller(req: NextRequest): Promise<
+// The account hint selects which authentication to require, not a wallet or
+// authority. Missing/invalid selections and credentials never fall through.
+async function resolveCaller(req: NextRequest, account: unknown): Promise<
   | { type: 'merchant'; walletAddress?: string }
   | { type: 'consumer'; walletAddress: string }
   | null
 > {
-  const merchant = await resolveMerchant(req);
-  if (merchant) {
+  if (account === 'merchant') {
+    const merchant = await resolveMerchant(req);
     // API-key calls don't carry the merchant's wallet address; the page
     // supplies the vault it typed. Cookie callers get their wallet below
     // via the page's /api/merchant/me lookup — this branch only answers
     // "is this a legitimate merchant".
-    return { type: 'merchant' };
+    return merchant ? { type: 'merchant' } : null;
   }
-  const consumerWallet = await resolveConsumerSession(req);
-  if (consumerWallet) {
-    return { type: 'consumer', walletAddress: consumerWallet };
+  if (account === 'consumer') {
+    const consumerWallet = await resolveConsumerSession(req);
+    return consumerWallet ? { type: 'consumer', walletAddress: consumerWallet } : null;
   }
   return null;
 }
@@ -190,11 +190,11 @@ function sanitizeAddArgs(args: ContractorInput): { ok: true; intent: any } | { o
 // fallback path render it). Same lookup as Telegram /balance. Consumers may
 // omit ?vaultAddress — their session wallet IS the vault.
 export async function GET(req: NextRequest) {
-  const caller = await resolveCaller(req);
+  const caller = await resolveCaller(req, req.nextUrl.searchParams.get('account'));
   if (!caller) {
     return NextResponse.json({ success: false, error: 'Authentication required.' }, { status: 401 });
   }
-  const vaultAddress = req.nextUrl.searchParams.get('vaultAddress') || (caller.type === 'consumer' ? caller.walletAddress : '');
+  const vaultAddress = caller.type === 'consumer' ? caller.walletAddress : req.nextUrl.searchParams.get('vaultAddress') || '';
   if (!SCA_RE.test(vaultAddress)) {
     return NextResponse.json({ success: false, error: 'vaultAddress query param (0x…) is required.' }, { status: 400 });
   }
@@ -271,7 +271,8 @@ async function executeTool(
 // On Groq outage/misconfiguration this returns 5xx and the client falls back
 // to the regex parser instead of showing an error.
 export async function POST(req: NextRequest) {
-  const caller = await resolveCaller(req);
+  const body = await req.json().catch(() => ({}));
+  const caller = await resolveCaller(req, body.account);
   if (!caller) {
     return NextResponse.json({ success: false, error: 'Authentication required.' }, { status: 401 });
   }
@@ -279,7 +280,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: false, error: 'LLM is not configured.' }, { status: 502 });
   }
 
-  const body = await req.json().catch(() => ({}));
   const message: string = (body.message || '').toString().slice(0, 2000);
   if (!message.trim()) {
     return NextResponse.json({ success: false, error: 'message is required.' }, { status: 400 });
@@ -297,7 +297,7 @@ export async function POST(req: NextRequest) {
   // trusted default; a merchant must name their own vault (the page sends
   // the wallet address from their /api/merchant/me profile).
   const vaultAddress: string =
-    (body.vaultAddress || '').toString() || (caller.type === 'consumer' ? caller.walletAddress : '');
+    caller.type === 'consumer' ? caller.walletAddress : (body.vaultAddress || '').toString();
 
   const contextNote =
     `Current payroll state:\n` +
