@@ -49,6 +49,8 @@ export async function GET() {
           ? { configured: networkErrors.length === 0, errorCount: networkErrors.length }
           : { configured: true, errorCount: 0, note: "testnet selected; no mainnet inputs required" },
       walletEnv: { ok: walletErrors.length === 0, errorCount: walletErrors.length },
+      // Deploy marker for post-merge verification (Render sets this; never a secret).
+      commit: process.env.RENDER_GIT_COMMIT ?? null,
       timestamp: new Date().toISOString(),
     },
     { status: ok ? 200 : 503 }
