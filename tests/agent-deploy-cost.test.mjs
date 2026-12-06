@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as crypto from 'node:crypto';
 import { loadTypescript } from './fixtures/load-typescript.mjs';
 
-const { prepareAgentDeployment, registrationCost } = loadTypescript('src/lib/agents/deployCost.ts', { 'node:crypto': crypto });
+const { prepareAgentDeployment, registrationCost, feeEstimateOf } = loadTypescript('src/lib/agents/deployCost.ts', { 'node:crypto': crypto });
 const NOW = Date.now();
 const fee = (networkFee = '0.01') => ({ medium: { networkFee, maxFee: '10' }, callGasLimit: '100000', verificationGasLimit: '200000', preVerificationGas: '50000' });
 function setup() {
@@ -26,7 +26,8 @@ function setup() {
   const circle = {
     createWalletSet: async (args) => once(args, 'sets', { walletSet: { id: 'set-1' } }),
     createWallets: async (args) => { const result = once(args, 'wallets', { wallets: [{ id: 'wallet-1', address: '0xowner' }, { id: 'wallet-2', address: '0xvalidator' }] }); if (loseWalletResponse) { loseWalletResponse = false; throw new Error('lost wallet response'); } return result; },
-    estimateContractExecutionFee: async (args) => { counts.estimates++; requests.push({ type: 'estimate', args: copy(args) }); return { data: { feeEstimate: copy(estimate) } }; },
+    // Real SDK shape: TrimDataResponse<EstimateTransactionFee> => response.data is the fee data.
+    estimateContractExecutionFee: async (args) => { counts.estimates++; requests.push({ type: 'estimate', args: copy(args) }); return { data: copy(estimate) }; },
     createContractExecutionTransaction: async (args) => { const result = once(args, 'registrations', { id: 'tx-1' }); if (loseRegisterResponse) { loseRegisterResponse = false; throw new Error('lost register response'); } return result; },
   };
   const args = { store, circle, merchantId: 'merchant-a', key: 'stable-reference', now: NOW,
@@ -35,6 +36,14 @@ function setup() {
     setFee: (v) => { estimate = v; }, loseWallet: () => { loseWalletResponse = true; }, loseRegister: () => { loseRegisterResponse = true; }, failSave: () => { failSave = true; } };
 }
 const confirmation = (result) => ({ confirmed: true, quoteId: result.quote.quoteId });
+
+test('reads fee data from the real SDK response and tolerated legacy wrappers', () => {
+  const data = fee();
+  assert.equal(feeEstimateOf({ data }), data);
+  assert.equal(feeEstimateOf({ data: { feeEstimate: data } }), data);
+  assert.equal(feeEstimateOf({ data: { data } }), data);
+  assert.equal(feeEstimateOf(undefined), undefined);
+});
 
 test('provisions first, estimates exact wallet-specific mainnet register call, no spend before confirmation', async () => {
   const s = setup(); const result = await s.run();
