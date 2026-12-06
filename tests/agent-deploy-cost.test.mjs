@@ -72,13 +72,97 @@ test('no confirmation, stale quote, foreign quote, expired quote and fee increas
   }
   const s = setup(); await assert.rejects(s.run({ confirmation: { confirmed: true } }), /Estimate/); assert.equal(s.counts.wallets, 0);
 });
-test('missing SCA overhead or malformed fee fails closed', async () => {
+test('malformed fee or explicitly invalid SCA overhead fails closed', async () => {
   for (const value of [{ medium: { networkFee: '0.01' } }, fee('-1'), fee('NaN'), fee('0'), { ...fee(), verificationGasLimit: '0' }]) {
     const s = setup(); s.setFee(value); await assert.rejects(s.run()); assert.equal(s.counts.registrations, 0);
   }
 });
 test('ERC-4337 gas sum is included even if networkFee under-reports first transaction overhead', () => {
   assert.equal(registrationCost({ ...fee('0.000001'), medium: { networkFee: '0.000001', maxFee: '100' } }).estimatedCostUSDC, '0.043750');
+});
+test('missing SCA overhead uses one million register gas at maxFee with a 2x buffer', () => {
+  const quote = registrationCost({ medium: { maxFee: '10' } });
+  assert.equal(quote.estimatedCostUSDC, '0.020000');
+  assert.equal(quote.capUSDC, '0.100000');
+  assert.equal(quote.underCap, true);
+  assert.equal(quote.assumedGasLimit, '1000000');
+  assert.equal(quote.bufferPercent, 100);
+  assert.equal(quote.includesFirstTransactionOverhead, false);
+  assert.equal(quote.estimationMethod, 'conservative-register-gas');
+});
+test('fallback retains larger network fee or partial SCA gas budgets rather than underestimating', () => {
+  assert.equal(registrationCost({ medium: { networkFee: '0.03', maxFee: '10' } }).estimatedCostUSDC, '0.060000');
+  const quote = registrationCost({ medium: { maxFee: '10' }, callGasLimit: '2000000' });
+  assert.equal(quote.assumedGasLimit, '2000000');
+  assert.equal(quote.estimatedCostUSDC, '0.040000');
+  assert.equal(registrationCost({ medium: { maxFee: '10' }, callGasLimit: '100000' }).estimatedCostUSDC, '0.020000');
+});
+test('fallback rounds fractional micro-USDC upward and blocks at the default cap', () => {
+  assert.equal(registrationCost({ medium: { maxFee: '0.000000001' } }).estimatedCostUSDC, '0.000001');
+  for (const maxFee of ['50', '51']) {
+    assert.equal(registrationCost({ medium: { maxFee } }).underCap, false);
+  }
+});
+test('fallback rejects malformed gas prices, explicit bad gas fields, fees and caps', () => {
+  for (const maxFee of [undefined, '', 'NaN', '-1', '0', 10, '1e2']) {
+    assert.throws(() => registrationCost({ medium: { maxFee } }));
+  }
+  for (const field of ['callGasLimit', 'verificationGasLimit', 'preVerificationGas']) {
+    for (const value of ['0', '-1', '1.5', 'NaN', 100]) {
+      assert.throws(() => registrationCost({ medium: { maxFee: '10' }, [field]: value }));
+    }
+  }
+  for (const networkFee of ['0', '-1', 'NaN', {}]) {
+    assert.throws(() => registrationCost({ medium: { maxFee: '10', networkFee } }));
+  }
+  for (const cap of ['', '0', '-1', 'NaN', null]) {
+    assert.throws(() => registrationCost({ medium: { maxFee: '10' } }, cap));
+  }
+  assert.throws(() => registrationCost(undefined));
+});
+test('complete SCA estimates retain the existing overhead-aware 25 percent path', () => {
+  const quote = registrationCost(fee());
+  assert.equal(quote.estimatedCostUSDC, '0.012500');
+  assert.equal(quote.includesFirstTransactionOverhead, true);
+  assert.equal(quote.estimationMethod, 'smart-wallet-gas');
+  assert.equal(quote.bufferPercent, 25);
+  assert.equal(quote.assumedGasLimit, undefined);
+});
+test('neither estimate type nor sponsorship flags establish the payment source', () => {
+  for (const estimate of [fee(), { medium: { maxFee: '10' } }]) {
+    for (const sponsored of [true, false]) {
+      const quote = registrationCost({ ...estimate, sponsored, gasStationEnabled: sponsored });
+      assert.equal(quote.paymentSource, 'unverified');
+      assert.match(quote.paymentSourceEvidence, /does not establish wallet-paid fees or Gas Station sponsorship/);
+    }
+  }
+});
+test('fallback quote requires explicit owner confirmation before one mocked submission', async () => {
+  const s = setup(); s.setFee({ medium: { maxFee: '10' } });
+  const result = await s.run();
+  assert.equal(result.quote.estimatedCostUSDC, '0.020000');
+  assert.equal(s.counts.registrations, 0);
+  await assert.rejects(s.run({ confirmation: { quoteId: result.quote.quoteId, confirmed: false } }));
+  const confirmed = await s.run({ confirmation: confirmation(result) });
+  assert.equal(confirmed.txId, 'tx-1');
+  assert.equal(s.counts.estimates, 2);
+  assert.equal(s.counts.registrations, 1);
+});
+test('fallback cap, expiry, stale consent and refreshed price failures submit nothing', async () => {
+  for (const kind of ['at-cap', 'above-cap', 'increase', 'malformed-refresh', 'expired', 'foreign', 'lower-cap', 'invalid-cap']) {
+    const s = setup(); s.setFee({ medium: { maxFee: kind === 'at-cap' ? '50' : kind === 'above-cap' ? '51' : '10' } });
+    const result = await s.run();
+    const extra = { confirmation: confirmation(result) };
+    if (kind === 'increase') s.setFee({ medium: { maxFee: '11' } });
+    if (kind === 'malformed-refresh') s.setFee({ medium: { maxFee: 'NaN' } });
+    if (kind === 'expired') extra.now = NOW + 120001;
+    if (kind === 'foreign') extra.confirmation.quoteId = 'foreign';
+    if (kind === 'lower-cap') extra.cap = '0.02';
+    if (kind === 'invalid-cap') extra.cap = 'NaN';
+    await assert.rejects(s.run(extra));
+    assert.equal(s.counts.registrations, 0, kind);
+    assert.equal(s.counts.wallets, 1, kind);
+  }
 });
 test('lost provisioning response retries same provider request and preserves one wallet set', async () => {
   const s = setup(); s.loseWallet(); await assert.rejects(s.run(), /lost wallet/); await s.run();

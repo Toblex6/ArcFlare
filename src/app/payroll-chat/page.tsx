@@ -19,7 +19,8 @@ import React, { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { parsePayrollCommand, extractPartialAdd, EXAMPLE_COMMANDS, FREQUENCY_TO_DAYS, Frequency, ParsedIntent } from "@/lib/payrollChatParser";
-import { friendlyWalletError } from "@/lib/wallet/walletErrors";
+import { useSecurePinDialog } from "@/components/SecurePinDialog";
+import { runPayrollChat, type PayrollChatReceipt } from "@/lib/payrollChatRun";
 
 interface Contractor {
   name: string;
@@ -35,13 +36,7 @@ interface ChatMessage {
   text: string;
 }
 
-interface Receipt {
-  label: string;
-  amount: number;
-  status: string;
-  txHash?: string;
-  explorerUrl?: string;
-}
+type Receipt = PayrollChatReceipt;
 
 type Identity =
   | { kind: "consumer"; walletAddress: string }
@@ -106,6 +101,8 @@ export default function PayrollChatPage() {
   const [scheduleIntervalDays, setScheduleIntervalDays] = useState<number | null>(null);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const { requestPin, dialog: pinDialog } = useSecurePinDialog();
   const [pendingAdd, setPendingAdd] = useState<Partial<Contractor> | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -190,77 +187,6 @@ export default function PayrollChatPage() {
     identity.kind === "consumer" ? identity.walletAddress : identity.kind === "merchant" ? identity.walletAddress || "" : "";
 
   // ── Payroll execution ────────────────────────────────────────────────────
-  const runConsumerPayroll = async (): Promise<{ ok: boolean; results: Receipt[]; summary: string }> => {
-    // Flow's own send path, once per contractor: initialize → settle. This
-    // is the ONLY money-moving path a consumer session can drive, and it
-    // debits the caller's own Circle-custodied wallet via /settle Path B.
-    const results: Receipt[] = [];
-    let okCount = 0;
-    let total = 0;
-    for (const c of contractors) {
-      try {
-        const initRes = await fetch("/api/payments/initialize", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            amount: c.amount,
-            currency: "USDC",
-            merchant: c.address,
-            payoutAddress: c.address,
-            direction: "send",
-          }),
-        });
-        const initData = await initRes.json();
-        if (!initData.success) throw new Error(initData.error || "Could not start payment.");
-
-        const settleRes = await fetch("/api/payments/settle", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ reference: initData.reference }),
-        });
-        const settleData = await settleRes.json();
-        if (!settleData.success) throw new Error(settleData.error || "Could not complete payment.");
-
-        okCount++;
-        total += c.amount;
-        results.push({ label: c.name, amount: c.amount, status: "SUCCESS", txHash: settleData.arcTxHash, explorerUrl: settleData.explorerUrl });
-      } catch (e: any) {
-        results.push({ label: c.name, amount: c.amount, status: `FAILED — ${e.message}` });
-      }
-    }
-    return {
-      ok: okCount === contractors.length,
-      results,
-      summary: `✅ Payroll complete — ${okCount}/${contractors.length} payments succeeded, totalling ${total.toFixed(2)} USDC.`,
-    };
-  };
-
-  const runMerchantPayroll = async (): Promise<{ ok: boolean; results: Receipt[]; summary: string }> => {
-    // The merchant batch route resolves the paying wallet server-side from
-    // the merchant's own credentials — payerSCA in the body is ignored.
-    const res = await fetch("/api/payroll/run", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        recipients: contractors.map((c) => ({ recipientSCA: c.address, amount: c.amount, label: c.name })),
-        description: "Payroll via chat",
-      }),
-    });
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error || "Payroll run failed.");
-    const results: Receipt[] = (data.results || []).map((r: any) => ({
-      label: r.label || (r.recipientSCA || "").slice(0, 10),
-      amount: Number(r.amount) || 0,
-      status: r.status === "SUCCESS" ? "SUCCESS" : `FAILED — ${r.error || r.status}`,
-      txHash: r.txHash,
-    }));
-    return {
-      ok: data.status !== "FAILED",
-      results,
-      summary: `✅ Payroll complete — ${data.successCount}/${data.recipientCount} payments succeeded, totalling ${data.totalAmount} USDC. Batch ref: ${data.batchRef}`,
-    };
-  };
-
   const registerSchedules = async (payerSCA: string): Promise<number> => {
     let scheduledCount = 0;
     for (const c of contractors) {
@@ -285,7 +211,8 @@ export default function PayrollChatPage() {
 
   // ── Chat send ────────────────────────────────────────────────────────────
   const handleSend = async () => {
-    if (!input.trim()) return;
+    if (!input.trim() || sendingRef.current) return;
+    sendingRef.current = true;
     const userText = input.trim();
     addMessage("user", userText);
     setInput("");
@@ -335,6 +262,7 @@ export default function PayrollChatPage() {
     if (llmReply && !intent) {
       // Pure conversational reply (e.g. "hi") — no state change to apply.
       addMessage("assistant", llmReply);
+      sendingRef.current = false;
       setSending(false);
       return;
     }
@@ -462,12 +390,12 @@ export default function PayrollChatPage() {
           addMessage("assistant", `Running payroll for ${contractors.length} contractor(s) from ${vaultAddress.slice(0, 10)}...`);
           addMessage("assistant", contractors.map((c) => `• ${c.name}: ${c.amount} USDC`).join("\n"));
 
-          const run = identity.kind === "consumer" ? await runConsumerPayroll() : await runMerchantPayroll();
+          const run = await runPayrollChat(identity.kind === "consumer" ? "consumer" : "merchant", contractors, { fetch, requestPin });
           addMessage("assistant", run.summary);
           setReceipts((prev) => [...run.results, ...prev]);
 
           // If a schedule was set, also register recurring payments.
-          if (schedule && vaultAddress) {
+          if (run.ok && schedule && vaultAddress) {
             const scheduledCount = await registerSchedules(vaultAddress);
             if (scheduledCount > 0) {
               addMessage("assistant", `Also registered recurring ${schedule} payments for ${scheduledCount} contractor(s) — they'll run automatically going forward.`);
@@ -500,8 +428,9 @@ export default function PayrollChatPage() {
         }
       }
     } catch (e: any) {
-      addMessage("assistant", friendlyWalletError(e));
+      addMessage("assistant", e instanceof Error ? e.message : "Payroll request failed.");
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -540,6 +469,7 @@ export default function PayrollChatPage() {
   if (identity.kind === "merchant") {
     return (
       <main style={{ minHeight: "100vh", background: "#0e0b08", color: "#f0ece6", display: "flex", flexDirection: "column", fontFamily: "'Inter', system-ui, sans-serif" }}>
+        {pinDialog}
         <header style={{ padding: "18px 20px", borderBottom: "1px solid #2d2015", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
           <div>
             <h1 style={{ fontSize: 17, fontWeight: 700, margin: 0 }}>Payroll Assistant</h1>
@@ -581,6 +511,7 @@ export default function PayrollChatPage() {
   // Consumer shell — the Flow look, identical chrome to /consumer.
   return (
     <main className="flareHQ flow-app" style={styles.page} data-theme={darkMode ? "dark" : "light"}>
+      {pinDialog}
       <style>{FONT_IMPORT}</style>
       <header style={styles.header}>
         <div style={styles.headerLeft}>

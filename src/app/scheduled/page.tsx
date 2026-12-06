@@ -11,6 +11,7 @@ import { useRouter } from 'next/navigation';
 import React, { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { deriveReturnTo, loginRedirectUrl } from "@/lib/auth/returnTo";
+import { scheduledDueDisplay } from '@/lib/payments/scheduledDueDisplay';
 
 
 const STATUS_COLORS: Record<string, string> = {
@@ -18,6 +19,7 @@ const STATUS_COLORS: Record<string, string> = {
   PAUSED: '#f59e0b',
   CANCELLED: '#f87171',
   COMPLETED: '#06b6d4',
+  PROCESSING: '#c8975a',
 };
 
 export default function ScheduledPaymentsPage() {
@@ -75,6 +77,7 @@ export default function ScheduledPaymentsPage() {
   const [schedules, setSchedules] = useState<any[]>([]);
   const [listLoading, setListLoading] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
+  const [now, setNow] = useState<number | null>(null);
 
   const loadSchedules = async () => {
     setListLoading(true);
@@ -93,6 +96,9 @@ export default function ScheduledPaymentsPage() {
 
   useEffect(() => {
     loadSchedules();
+    setNow(Date.now());
+    const clock = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(clock);
   }, []);
 
   const createSchedule = async () => {
@@ -320,9 +326,15 @@ export default function ScheduledPaymentsPage() {
             <h3 style={{ fontSize: 14, fontWeight: 700, color: '#f0ece6', margin: '0 0 16px' }}>
               All Scheduled Payments
             </h3>
+            <p style={{ color: '#b4a18b', fontSize: 12 }}>
+              Due times are eligibility times, not payment confirmations. An owner-configured scheduler must check for due payments. Refresh to see the latest status.
+            </p>
+            <button type="button" style={S.tab(false)} disabled={listLoading} onClick={loadSchedules}>
+              {listLoading ? 'Refreshing...' : 'Refresh schedules'}
+            </button>
             {listLoading && <p style={{ color: '#6b5a45', fontSize: 12 }}>Loading...</p>}
             {listError && <p style={{ color: '#f87171', fontSize: 12 }}>❌ {listError}</p>}
-            {!listLoading && schedules.length === 0 && (
+            {!listLoading && !listError && schedules.length === 0 && (
               <p
                 style={{
                   color: '#6b5a45',
@@ -334,7 +346,9 @@ export default function ScheduledPaymentsPage() {
                 No scheduled payments yet.
               </p>
             )}
-            {schedules.map((s) => (
+            {schedules.map((s) => {
+              const due = scheduledDueDisplay(s, now);
+              return (
               <div
                 key={s.id}
                 style={{
@@ -362,10 +376,15 @@ export default function ScheduledPaymentsPage() {
                     {s.status}
                   </span>
                 </div>
+                {s.description && (
+                  <p style={{ color: '#b4a18b', fontSize: 11, overflowWrap: 'anywhere' }}>
+                    Reference: {s.reference}
+                  </p>
+                )}
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(4, 1fr)',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
                     gap: 8,
                     fontSize: 11,
                   }}
@@ -388,10 +407,11 @@ export default function ScheduledPaymentsPage() {
                     </p>
                   </div>
                   <div>
-                    <span style={{ color: '#6b5a45' }}>Next Run</span>
+                    <span style={{ color: '#b4a18b' }}>Next due (UTC)</span>
                     <p style={{ color: '#06b6d4', margin: '2px 0 0', fontSize: 10 }}>
-                      {new Date(s.nextRunAt).toLocaleString()}
+                      {due.iso && <time dateTime={due.iso}>{due.iso.replace('T', ' ').replace('Z', ' UTC')}</time>}
                     </p>
+                    <p style={{ color: '#b4a18b', margin: '4px 0 0' }}>{due.label}</p>
                   </div>
                 </div>
                 {s.status === 'ACTIVE' && (
@@ -412,7 +432,8 @@ export default function ScheduledPaymentsPage() {
                   </button>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </main>

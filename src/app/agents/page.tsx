@@ -1617,7 +1617,12 @@ export default function AgentsPage() {
             <div aria-live="polite" style={{ fontSize: 12, marginBottom: 12, overflowWrap: 'anywhere' }}>
               <p>Estimated registration cost: {deployQuote ? `${deployQuote.estimatedCostUSDC} USDC` : 'Estimate required'}</p>
               <p>Registration cap: {deployQuote ? `${deployQuote.capUSDC} USDC` : 'Loaded with the estimate (default 0.10 USDC)'}</p>
-              {deployQuote && <p>Includes smart-wallet first-transaction overhead and a 25% buffer. The wallet’s gas payer covers the registration fee.</p>}
+              {deployQuote && <>
+                <p>{deployQuote.estimationMethod === 'conservative-register-gas'
+                  ? `Conservative fallback: max gas price × ${deployQuote.assumedGasLimit} gas × 2 (100% buffer), or the higher reported network fee × 2. Smart-wallet first-transaction overhead is not independently verified.`
+                  : 'Includes reported smart-wallet first-transaction overhead and a 25% buffer.'} This is an estimate, not a guaranteed execution-cost ceiling.</p>
+                <p>Payment source unverified: this estimate does not establish wallet-paid fees or Gas Station sponsorship.</p>
+              </>}
               {deployQuote && !deployQuote.underCap && <p role="alert">Estimate is at or above the cap. Registration is blocked; the wallet is retained.</p>}
               {deployQuote?.underCap && <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
                 <input type="checkbox" checked={deployConfirmed} onChange={e => setDeployConfirmed(e.target.checked)} />
@@ -1687,6 +1692,7 @@ export default function AgentsPage() {
                   { label: 'Agent wallet (SCA)', value: deployResult.agent?.scaAddress },
                   { label: 'Circle Wallet ID', value: deployResult.agent?.circleWalletId },
                   { label: 'Status', value: deployResult.agent?.status },
+                  { label: 'Registration fee payment source', value: 'Unverified (registration response does not identify the fee payer)' },
                 ].map((row) => (
                   <div
                     key={row.label}
