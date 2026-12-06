@@ -299,7 +299,11 @@ export default function PayrollChatPage() {
           const cadence = merged.intervalDays && merged.intervalDays !== FREQUENCY_TO_DAYS[merged.frequency]
             ? `every ${merged.intervalDays} days`
             : merged.frequency;
-          if (!llmReply) addMessage("assistant", `Got it. Added ${merged.name} (${merged.address.slice(0, 10)}...) at ${merged.amount} USDC, paid ${cadence}. They'll be included in your next payroll run.`);
+          // Always surface a reply. When the LLM answered with a tool call it
+          // also returns prose (e.g. "Got it! Job14 will receive 0.01 USDC
+          // monthly"); dropping it left the user staring at their own message
+          // with no confirmation that the contractor was added.
+          addMessage("assistant", llmReply || `Got it. Added ${merged.name} (${merged.address.slice(0, 10)}...) at ${merged.amount} USDC, paid ${cadence}. They'll be included in your next payroll run.`);
           break;
         }
 
@@ -357,9 +361,7 @@ export default function PayrollChatPage() {
               (c) => c.name.toLowerCase() !== target && c.address.toLowerCase() !== target
             )
           );
-          if (!llmReply) {
-            addMessage("assistant", `Removed ${intent.name} from your contractor list (if they were on it).`);
-          }
+          addMessage("assistant", llmReply || `Removed ${intent.name} from your contractor list (if they were on it).`);
           break;
         }
 

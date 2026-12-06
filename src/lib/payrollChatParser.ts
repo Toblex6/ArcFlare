@@ -26,7 +26,7 @@ export const FREQUENCY_TO_DAYS: Record<Frequency, number> = {
 // "as a contractor|employee at <amount> [usdc] <frequency>" and rejected
 // natural phrasing like "… as a manager at 1 usdc every 4 weeks".
 const ADD_PATTERN =
-  /add\s+(\w+)\s+(0x[a-fA-F0-9]{40})\s+as\s+(?:a|an)\s+(\w+)\s+at\s+([\d.]+)\s*(?:usdc)?[\s,]*(?:(?:every|per)\s+(\d+)\s*(days?|weeks?|months?)|(daily)|(weekly)|(monthly))/i;
+  /add\s+(.+?)\s+(0x[a-fA-F0-9]{40})\s+(?:as\s+(?:a|an)\s+(\w+)\s+)?at\s+([\d.]+)\s*(?:usdc)?[\s,]*(?:(?:every|per)\s+(\d+)\s*(days?|weeks?|months?)|(daily)|(weekly)|(monthly))/i;
 
 // ── Pattern 2: List contractors ────────────────────────────────────────────
 const LIST_PATTERN = /(?:list|show)\s+(?:my\s+)?(?:contractors?|people|recipients|team)/i;
