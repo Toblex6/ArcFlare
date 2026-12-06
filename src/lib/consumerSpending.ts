@@ -70,7 +70,7 @@ export function spendingReply(summary: SpendingSummary): string {
   if (summary.totals.USDC > 0) parts.push(`${format(summary.totals.USDC)} USDC`);
   if (summary.totals.EURC > 0) parts.push(`${format(summary.totals.EURC)} EURC`);
 
-  const scope = 'Month to date (UTC); completed recorded payments only, excluding swaps, wallet funding, and gas fees.';
+  const scope = 'Month to date (UTC); completed recorded outgoing payments, including wallet funding. Swaps and gas fees are not included.';
 
   if (summary.count === 0 || parts.length === 0) {
     return `No completed outgoing payments were found in your payment history for ${summary.monthLabel}. ${scope}`;

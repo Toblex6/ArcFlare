@@ -83,7 +83,8 @@ test('case-insensitive ownership and micro-unit precision remain visible', () =>
   ], wallet, NOW);
   assert.equal(s.totals.USDC, 0.000003);
   assert.match(spendingReply(s), /0\.000003 USDC/);
-  assert.match(spendingReply(s), /excluding swaps, wallet funding, and gas fees/);
+  assert.match(spendingReply(s), /completed recorded outgoing payments, including wallet funding/);
+  assert.match(spendingReply(s), /Swaps and gas fees are not included/);
 });
 
 // Execute the real handler with inert injected dependencies. Never import
