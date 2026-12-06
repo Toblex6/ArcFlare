@@ -16,6 +16,18 @@ export function deploymentRequestId(id: string, step: string) {
   const hex = createHash('sha256').update(`${id}:${step}`).digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
+// Circle's developer-controlled-wallets SDK types estimateContractExecutionFee
+// as TrimDataResponse<EstimateTransactionFee>, i.e. response.data is the fee
+// data itself ({ medium, callGasLimit, ... }). Older/mocked shapes wrapped it
+// in `feeEstimate` or `data`; accept those too, but never invent values.
+export function feeEstimateOf(response: any) {
+  const d = response?.data;
+  if (d == null) return undefined;
+  if (d.feeEstimate != null) return d.feeEstimate;
+  if (d.data != null) return d.data;
+  return d;
+}
+
 export function registrationCost(fee: any, cap = '0.10') {
   const fields = ['callGasLimit', 'verificationGasLimit', 'preVerificationGas'];
   // Circle can omit SCA-specific fields. Missing is not the same as malformed:
@@ -95,7 +107,7 @@ export async function prepareAgentDeployment({ store, circle, merchantId, key, i
     if (!confirmation) {
       const response = await circle.estimateContractExecutionFee({ source: { walletId: intent.circleWalletId },
         contractAddress: call.contractAddress, abiFunctionSignature: call.abiFunctionSignature, abiParameters: call.abiParameters });
-      const quote = { ...registrationCost(response.data?.feeEstimate, cap), quoteId: randomUUID(), expiresAt: now + 120000 };
+      const quote = { ...registrationCost(feeEstimateOf(response), cap), quoteId: randomUUID(), expiresAt: now + 120000 };
       const saved = await store.updateMany({ where: { id: intent.id, status: 'AWAITING_COST_CONFIRMATION', deployment: { equals: deployment } }, data: { deployment: { ...deployment, quote } } });
       if (saved.count !== 1) throw new AgentDeploymentError('Registration state changed. Retry with the same deployment reference.');
       return { intent, quote, needsConfirmation: true };
@@ -106,7 +118,7 @@ export async function prepareAgentDeployment({ store, circle, merchantId, key, i
     // Refresh immediately before claiming submission; a price increase requires new owner consent.
     const refreshed = await circle.estimateContractExecutionFee({ source: { walletId: intent.circleWalletId },
       contractAddress: call.contractAddress, abiFunctionSignature: call.abiFunctionSignature, abiParameters: call.abiParameters });
-    const current = registrationCost(refreshed.data?.feeEstimate, cap);
+    const current = registrationCost(feeEstimateOf(refreshed), cap);
     if (!current.underCap || units(current.estimatedCostUSDC) > units(quote.estimatedCostUSDC)) throw new AgentDeploymentError('Registration estimate increased. Estimate again before confirming. No registration submitted.');
     const claim = await store.updateMany({ where: { id: intent.id, status: 'AWAITING_COST_CONFIRMATION', deployment: { equals: deployment } }, data: { status: 'REGISTERING' } });
     if (claim.count !== 1) throw new AgentDeploymentError('Registration already in progress. Retry with the same deployment reference.');
