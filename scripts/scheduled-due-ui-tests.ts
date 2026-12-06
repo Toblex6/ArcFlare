@@ -52,7 +52,7 @@ async function main() {
   });
 
   const page = readFileSync('src/app/scheduled/page.tsx', 'utf8');
-  const doc = readFileSync('docs/payments/scheduled-payments-production-cron.md', 'utf8');
+  const doc = readFileSync('docs/payments/scheduled-payments-production-cron.md', 'utf8').replace(/\r\n/g, '\n');
   const runner = readFileSync('src/app/api/payments/scheduled/run/route.ts', 'utf8');
   const auth = readFileSync('src/lib/middleware/withApiKey.ts', 'utf8');
   await test('UI uses helper, refreshes read endpoint only, and never calls runner', () => {

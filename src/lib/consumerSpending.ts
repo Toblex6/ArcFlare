@@ -1,0 +1,79 @@
+// src/lib/consumerSpending.ts
+//
+// Deterministic month-to-date spending summary for Flow's chat assistant.
+// The assistant used to answer "how much did I spend this month?" from the
+// language model alone, which produced a fabricated placeholder instead of
+// the person's real data. Spending questions are now classified by the model
+// but the numbers always come from this pure function over the caller's own
+// PaymentLog rows.
+
+export type SpendingRow = {
+  amount: unknown; // Prisma Decimal | number | string
+  currency?: string | null;
+  status?: string | null;
+  senderEmail?: string | null;
+  timestamp?: Date | string | null;
+};
+
+export type SpendingSummary = {
+  /** Month label, e.g. "December 2026". */
+  monthLabel: string;
+  /** Sum of outgoing settled payments per canonical currency symbol. */
+  totals: Record<'USDC' | 'EURC', number>;
+  /** Number of settled outgoing payments counted. */
+  count: number;
+};
+
+export const SPENDING_ROW_LIMIT = 1000;
+
+/** Statuses that represent money actually leaving the wallet. */
+const SETTLED = new Set(['SUCCESS', 'COMPLETED', 'SETTLED', 'EXECUTED']);
+
+/**
+ * Sums the caller's settled outgoing payments for the calendar month
+ * containing `now`. Rows for other senders are ignored, so a caller can never
+ * be shown someone else's spend. Unparseable amounts are skipped rather than
+ * coerced to zero silently.
+ */
+export function summarizeSpending(rows: SpendingRow[], walletAddress: string, now: Date = new Date()): SpendingSummary {
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const monthLabel = monthStart.toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const totals: Record<'USDC' | 'EURC', number> = { USDC: 0, EURC: 0 };
+  let count = 0;
+
+  for (const row of rows) {
+    if (!row || typeof row.senderEmail !== 'string') continue;
+    if (row.senderEmail.toLowerCase() !== walletAddress.toLowerCase()) continue;
+    if (!row.status || !SETTLED.has(String(row.status).toUpperCase())) continue;
+    if (!row.timestamp) continue;
+    const ts = row.timestamp instanceof Date ? row.timestamp : new Date(row.timestamp);
+    if (Number.isNaN(ts.getTime()) || ts.getTime() < monthStart.getTime() || ts.getTime() > now.getTime()) continue;
+
+    const currency = String(row.currency || '').toUpperCase();
+    if (currency !== 'USDC' && currency !== 'EURC') continue;
+    const amount = Number(row.amount);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+
+    totals[currency] += amount;
+    count++;
+  }
+
+  totals.USDC = Math.round(totals.USDC * 1e6) / 1e6;
+  totals.EURC = Math.round(totals.EURC * 1e6) / 1e6;
+  return { monthLabel, totals, count };
+}
+
+/** Human-readable reply built only from the computed summary. */
+export function spendingReply(summary: SpendingSummary): string {
+  const parts: string[] = [];
+  const format = (amount: number) => amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+  if (summary.totals.USDC > 0) parts.push(`${format(summary.totals.USDC)} USDC`);
+  if (summary.totals.EURC > 0) parts.push(`${format(summary.totals.EURC)} EURC`);
+
+  const scope = 'Month to date (UTC); completed recorded payments only, excluding swaps, wallet funding, and gas fees.';
+
+  if (summary.count === 0 || parts.length === 0) {
+    return `No completed outgoing payments were found in your payment history for ${summary.monthLabel}. ${scope}`;
+  }
+  return `Your payment history records ${parts.join(' and ')} across ${summary.count} completed outgoing payment${summary.count === 1 ? '' : 's'} in ${summary.monthLabel}. ${scope}`;
+}

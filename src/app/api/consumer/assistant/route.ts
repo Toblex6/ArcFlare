@@ -14,12 +14,15 @@ import { resolveConsumerSession } from '@/src/lib/middleware/withConsumerAuth';
 import { CONSUMER_PIN_HEADER, requireConsumerStepUp } from '@/lib/auth/consumerStepUp';
 import { prisma } from '@/src/lib/prisma';
 import { internalUrl } from '@/src/lib/internalUrl';
+import { filterRowsForNetwork } from '@/src/lib/payments/chainFilter';
+import { getArcNetworkName } from '@/lib/config/network';
+import { summarizeSpending, spendingReply, SPENDING_ROW_LIMIT } from '@/src/lib/consumerSpending';
 
 const GROQ_API_KEY = process.env.GROQ_API_KEY!;
 const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
 
 interface ParsedAction {
-  action: 'send' | 'request' | 'save' | 'balance' | 'unclear';
+  action: 'send' | 'request' | 'save' | 'balance' | 'spending' | 'unclear';
   amount?: number;
   currency?: string;
   recipientAddress?: string;
@@ -42,7 +45,7 @@ written in that language. If the message is in English, reply in English.
 
 Respond with ONLY a JSON object, no markdown, no commentary, matching exactly:
 {
-  "action": "send" | "request" | "save" | "balance" | "unclear",
+  "action": "send" | "request" | "save" | "balance" | "spending" | "unclear",
   "amount": number or null,
   "currency": "USDC",
   "recipientAddress": string or null,   // MUST be a literal 0x-prefixed hex address the person gave. Never invent, guess, or auto-complete one. If none is present verbatim, this must be null.
@@ -53,6 +56,7 @@ Respond with ONLY a JSON object, no markdown, no commentary, matching exactly:
 Rules:
 - "send $50 to 0xAbc123..." -> action "send", amount 50, recipientAddress the literal address given.
 - If there's an amount and a "send"/"pay"/"transfer" verb but no address, action is still "send" but recipientAddress is null, and reply asks for the address.
+- If the message asks how much they spent, their spending summary, or what they paid out (e.g. "how much did I spend this month", "what's my spending"), action is "spending", amount null, recipientAddress null, reply an empty string. Never state or guess a spending total yourself — the app fills in the real number from the person's own payment history.
 - If the message is a greeting, small talk, or anything not about money (e.g. "hi", "hello", "what can you do"), action is "unclear" and reply must briefly greet them AND list what you can do, e.g.: "Hi! I can help you send money, request a payment, or save automatically. Try something like 'Send 20 USDC to 0x...' or 'Save 5 USDC every week.'" — translated into their language if they didn't write in English.
 - Never mark an action confirmed. Never claim money has moved. You are only ever proposing.`;
 
@@ -229,6 +233,36 @@ export async function POST(req: NextRequest) {
     }
 
     const parsed = await parseWithGroq(message);
+
+    // ── Spending summary: deterministic, from the caller's own rows ──
+    // The model only classifies the intent; every number in the reply comes
+    // from PaymentLog so the assistant can never invent a total.
+    if (parsed.action === 'spending') {
+      const now = new Date();
+      const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+      const rows = await prisma.paymentLog.findMany({
+        where: {
+          senderEmail: { equals: walletAddress, mode: 'insensitive' },
+          timestamp: { gte: monthStart, lte: now },
+        },
+        select: { amount: true, currency: true, status: true, senderEmail: true, timestamp: true, chain: true },
+        orderBy: { timestamp: 'desc' },
+        take: SPENDING_ROW_LIMIT + 1,
+      });
+      if (rows.length > SPENDING_ROW_LIMIT) {
+        return NextResponse.json({
+          success: false,
+          error: 'Your monthly payment history exceeds the summary limit. No complete spending total could be calculated.',
+          action: null,
+        }, { status: 422 });
+      }
+      const summary = summarizeSpending(
+        filterRowsForNetwork(rows, getArcNetworkName()),
+        walletAddress,
+        now,
+      );
+      return NextResponse.json({ success: true, reply: spendingReply(summary), action: null });
+    }
 
     const needsConfirmation = parsed.action === 'send' || parsed.action === 'request' || parsed.action === 'save';
     const readyToConfirm = needsConfirmation && (parsed.action !== 'send' || !!parsed.recipientAddress) && !!parsed.amount;
