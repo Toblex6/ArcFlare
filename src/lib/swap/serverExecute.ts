@@ -53,7 +53,7 @@ import {
   verifyFlowSwapRelayed,
   verifyFlowUnwrapRelayed,
 } from "./relayedVerify";
-import { buildUnitFlowV3Execution } from "@/src/lib/routing/providers/unitflowV3";
+import { buildUnitFlowV3Execution, getUnitFlowExecutor } from "@/src/lib/routing/providers/unitflowV3";
 
 export interface ServerSwapRequest extends IntentLocator {
   /** Authenticated session wallet — must own the intent. */
@@ -216,7 +216,8 @@ export async function executeFlowSwapAsServer(req: ServerSwapRequest): Promise<S
       executionTxHash: String(row.executionTxHash),
     });
     const needsUnwrap =
-      String(row.outputSymbol).toUpperCase() === "USDC" && recovered.intent.status === "EXECUTED";
+      String(row.outputSymbol).toUpperCase() === "USDC" && recovered.intent.status === "EXECUTED" &&
+      getUnitFlowExecutor(getUnitFlowV3Deployment()) !== 'v3-direct';
     const inputDecimals = tokenDecimalsFor(String(row.inputSymbol));
     return {
       intentId: recovered.intent.id,

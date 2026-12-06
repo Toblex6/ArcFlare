@@ -771,6 +771,23 @@ export async function assertIntentLive(row: any): Promise<any> {
 }
 
 // ─── DB-backed atomic single-consumption (execution + wrap tx hashes) ────────
+/**
+ * Verification only: a stored broadcast may have mined before quote expiry
+ * even though verification runs later. This does NOT authorize submission:
+ * callers must still prove inclusion <= expiry and every settlement binding.
+ * New execution/registration paths must continue to use assertIntentLive.
+ */
+export async function assertIntentVerifiable(row: any, executionTxHash: string): Promise<any> {
+  const stored = String(row.executionTxHash ?? '').trim();
+  if (stored && stored.toLowerCase() !== executionTxHash.trim().toLowerCase()) {
+    throw routingError(409, 'Execution hash does not match the stored broadcast — refusing.');
+  }
+  if (/^0x[a-fA-F0-9]{64}$/.test(stored) && (row.status === 'QUOTED' || row.status === 'EXPIRED')) {
+    return row;
+  }
+  return assertIntentLive(row);
+}
+
 // The per-write `pg_advisory_xact_lock(hashtext(...))` below serializes all
 // concurrent claimants for one transaction hash INSIDE the final write
 // transaction. The in-transaction rechecks then decide deterministically:
