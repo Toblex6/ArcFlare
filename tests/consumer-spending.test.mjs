@@ -28,8 +28,8 @@ test('sums only the caller\'s settled outgoing payments this month', () => {
   ], ME, NOW);
 
   assert.equal(s.monthLabel, 'December 2026');
-  assert.equal(s.totals.USDC, 3.75);
-  assert.equal(s.totals.EURC, 3);
+  assert.equal(s.totals.USDC, '3.750000');
+  assert.equal(s.totals.EURC, '3.000000');
   assert.equal(s.count, 3);
 });
 
@@ -62,7 +62,7 @@ test('UTC boundaries exclude future rows, invalid dates, and other months', () =
     { ...row, timestamp: 'invalid' },
   ], ME, NOW);
   assert.equal(s.count, 2);
-  assert.equal(s.totals.USDC, 2);
+  assert.equal(s.totals.USDC, '2.000000');
 });
 
 test('filters unsupported/missing currencies, pending rows, non-positive and non-finite amounts', () => {
@@ -81,10 +81,40 @@ test('case-insensitive ownership and micro-unit precision remain visible', () =>
     { senderEmail: wallet.toLowerCase(), amount: '0.000001', currency: 'usdc', status: 'settled', timestamp: NOW },
     { senderEmail: wallet.toUpperCase(), amount: '0.000002', currency: 'USDC', status: 'EXECUTED', timestamp: NOW },
   ], wallet, NOW);
-  assert.equal(s.totals.USDC, 0.000003);
+  assert.equal(s.totals.USDC, '0.000003');
   assert.match(spendingReply(s), /0\.000003 USDC/);
   assert.match(spendingReply(s), /completed recorded outgoing payments, including wallet funding/);
   assert.match(spendingReply(s), /Swaps and gas fees are not included/);
+});
+
+test('unsafe finite payment amounts fail closed rather than overflowing the total', () => {
+  const row = { senderEmail: ME, amount: 1e308, currency: 'USDC', status: 'SUCCESS', timestamp: NOW };
+  assert.throws(() => summarizeSpending([row], ME, NOW), /No complete spending total/);
+});
+
+test('large accumulated totals and repeated micro-units retain exact decimal formatting', () => {
+  const row = { senderEmail: ME, currency: 'USDC', status: 'SUCCESS', timestamp: NOW };
+  const s = summarizeSpending([
+    ...Array.from({ length: 10 }, () => ({ ...row, amount: 1e9 })),
+    ...Array.from({ length: 990 }, () => ({ ...row, amount: '0.000001' })),
+  ], ME, NOW);
+  assert.equal(s.totals.USDC, '10000000000.000990');
+  assert.match(spendingReply(s), /10,000,000,000\.00099 USDC/);
+  assert.doesNotMatch(spendingReply(s), /Infinity|NaN/);
+});
+
+test('large recorded decimal strings never pass through floating-point rounding', () => {
+  const row = { senderEmail: ME, currency: 'USDC', status: 'SUCCESS', timestamp: NOW };
+  const s = summarizeSpending([
+    { ...row, amount: '9007199254.740991' },
+    { ...row, amount: '0.000001' },
+  ], ME, NOW);
+  assert.equal(s.totals.USDC, '9007199254.740992');
+});
+
+test('sub-micro-unit amounts fail closed rather than rounding to a different amount', () => {
+  const row = { senderEmail: ME, amount: '0.0000001', currency: 'USDC', status: 'SUCCESS', timestamp: NOW };
+  assert.throws(() => summarizeSpending([row], ME, NOW), /No complete spending total/);
 });
 
 // Execute the real handler with inert injected dependencies. Never import

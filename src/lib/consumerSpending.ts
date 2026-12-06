@@ -19,7 +19,7 @@ export type SpendingSummary = {
   /** Month label, e.g. "December 2026". */
   monthLabel: string;
   /** Sum of outgoing settled payments per canonical currency symbol. */
-  totals: Record<'USDC' | 'EURC', number>;
+  totals: Record<'USDC' | 'EURC', string>;
   /** Number of settled outgoing payments counted. */
   count: number;
 };
@@ -38,7 +38,7 @@ const SETTLED = new Set(['SUCCESS', 'COMPLETED', 'SETTLED', 'EXECUTED']);
 export function summarizeSpending(rows: SpendingRow[], walletAddress: string, now: Date = new Date()): SpendingSummary {
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const monthLabel = monthStart.toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const totals: Record<'USDC' | 'EURC', number> = { USDC: 0, EURC: 0 };
+  const units: Record<'USDC' | 'EURC', bigint> = { USDC: 0n, EURC: 0n };
   let count = 0;
 
   for (const row of rows) {
@@ -51,24 +51,35 @@ export function summarizeSpending(rows: SpendingRow[], walletAddress: string, no
 
     const currency = String(row.currency || '').toUpperCase();
     if (currency !== 'USDC' && currency !== 'EURC') continue;
-    const amount = Number(row.amount);
+    const recordedAmount = String(row.amount ?? '').trim();
+    const amount = Number(recordedAmount);
     if (!Number.isFinite(amount) || amount <= 0) continue;
 
-    totals[currency] += amount;
+    // Parse the recorded decimal directly: converting through Number would
+    // lose micro-units for large balances, even before summing with bigint.
+    const decimalAmount = /^(\d+)(?:\.(\d{1,6}))?$/.exec(recordedAmount);
+    if (!decimalAmount) {
+      throw new Error('A recorded payment amount cannot be represented at six-decimal precision. No complete spending total could be calculated.');
+    }
+    const microUnits = BigInt(decimalAmount[1]) * 1000000n + BigInt((decimalAmount[2] ?? '').padEnd(6, '0'));
+    units[currency] += microUnits;
     count++;
   }
 
-  totals.USDC = Math.round(totals.USDC * 1e6) / 1e6;
-  totals.EURC = Math.round(totals.EURC * 1e6) / 1e6;
+  const decimal = (value: bigint) => `${value / 1000000n}.${(value % 1000000n).toString().padStart(6, '0')}`;
+  const totals = { USDC: decimal(units.USDC), EURC: decimal(units.EURC) };
   return { monthLabel, totals, count };
 }
 
 /** Human-readable reply built only from the computed summary. */
 export function spendingReply(summary: SpendingSummary): string {
   const parts: string[] = [];
-  const format = (amount: number) => amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
-  if (summary.totals.USDC > 0) parts.push(`${format(summary.totals.USDC)} USDC`);
-  if (summary.totals.EURC > 0) parts.push(`${format(summary.totals.EURC)} EURC`);
+  const format = (amount: string) => {
+    const [whole, fraction = ''] = amount.split('.');
+    return `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${fraction.replace(/0+$/, '').padEnd(2, '0')}`;
+  };
+  if (summary.totals.USDC !== '0.000000') parts.push(`${format(summary.totals.USDC)} USDC`);
+  if (summary.totals.EURC !== '0.000000') parts.push(`${format(summary.totals.EURC)} EURC`);
 
   const scope = 'Month to date (UTC); completed recorded outgoing payments, including wallet funding. Swaps and gas fees are not included.';
 
