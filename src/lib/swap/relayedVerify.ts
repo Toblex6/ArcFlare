@@ -15,8 +15,9 @@
 //
 //   1. Inner-call binding: the forwarder envelope embeds the account-level
 //      execute(target, value, data) call, which embeds the router
-//      execute() calldata VERBATIM. Extraction is strict and structural
-//      (selectors + ABI bounds checks, never substring guessing). The
+//      execute()/exactInputSingle() calldata VERBATIM. Extraction scans the
+//      recognized relay envelope for ABI-bounded account calls; it is NOT an
+//      authenticated decode of Circle's outer operation/owner structure. The
 //      extracted inner calldata must equal the quoted/bound execution bytes,
 //      and its execution identity must equal the stored intent binding — a
 //      foreign or tampered execution can never satisfy this.
@@ -62,11 +63,12 @@ import {
   UNITFLOW_V3_DIRECT_ROUTER_ABI,
   assertWrapBeforeSwap,
   computeUnitFlowExecutionIdentity,
+  decodeV3DirectExactInputSingle,
   decodeWusdcWithdraw,
   getUnitFlowExecutor,
 } from "@/src/lib/routing/providers/unitflowV3";
 import {
-  assertIntentLive,
+  assertIntentVerifiable,
   canonicalFromSwapUnits,
   claimTxSlot,
   decodeUnitFlowExecute,
@@ -162,7 +164,9 @@ export function isDirectSubmissionShape(
 //            targets the SCA account) and exactly ONE account-execute call
 //            whose target is the expected contract.
 // Returns the account-execute (target, value, innerData) with exact bounds.
-// Throws fail-closed on any shape mismatch — never guesses offsets.
+// The outer operation layout is not decoded here: owner-word presence and a
+// unique ABI-valid candidate are necessary, NOT sufficient, execution proof.
+// Callers must also bind the stored identity, pool logs and wallet deltas.
 export interface RelayedInnerCall {
   target: string;
   value: bigint;
@@ -174,7 +178,7 @@ export function extractRelayedInner(
   expectedTarget: string,
   ownerWallet: string
 ): RelayedInnerCall {
-  if (typeof txInput !== "string" || !/^0x[0-9a-fA-F]+$/.test(txInput)) {
+  if (typeof txInput !== "string" || !/^0x(?:[0-9a-fA-F]{2})+$/.test(txInput)) {
     throw routingError(400, "[relayed-swap] malformed relay input: not hex.");
   }
   const body = txInput.slice(2).toLowerCase();
@@ -210,18 +214,26 @@ export function extractRelayedInner(
   let cursor = blobHex.indexOf(execSel);
   while (cursor !== -1) {
     const params = blobHex.slice(cursor + 8);
-    if (params.length >= 192) {
+    if (cursor % 2 === 0 && params.length >= 192 && /^0{24}/.test(params)) {
       const to = `0x${params.slice(24, 64)}`;
       const value = hexToBigintWord(params.slice(64, 128));
       const dataOffset = hexToBigintWord(params.slice(128, 192));
       // dataOffset is relative to the start of the execute() params.
-      const dataAbs = cursor + 8 + Number(dataOffset) * 2;
+      // Canonical execute(address,uint256,bytes) has a three-word head.
+      // Check before Number conversion; attacker-sized offsets/lengths must
+      // never be rounded into a different candidate's bounds.
+      const dataAbs = cursor + 8 + 192;
       const lenWord = blobHex.slice(dataAbs, dataAbs + 64);
-      if (lenWord.length === 64) {
+      if (dataOffset === 96n && lenWord.length === 64) {
         const dataLen = hexToBigintWord(lenWord);
         const dataStart = dataAbs + 64;
-        const dataEnd = dataStart + Number(dataLen) * 2;
-        if (dataLen > 0n && dataEnd <= blobHex.length && ADDRESS_RE.test(to)) {
+        const paddedLen = ((dataLen + 31n) / 32n) * 32n;
+        if (dataLen > 0n && paddedLen * 2n <= BigInt(blobHex.length - dataStart) && ADDRESS_RE.test(to)) {
+          const dataEnd = dataStart + Number(dataLen) * 2;
+          const paddedEnd = dataStart + Number(paddedLen) * 2;
+          if (!/^0*$/.test(blobHex.slice(dataEnd, paddedEnd))) {
+            throw routingError(403, "[relayed-swap] malformed account-execute bytes padding.");
+          }
           matches.push({
             target: to,
             value,
@@ -551,13 +563,12 @@ export async function verifyFlowSwapRelayed(req: VerifyRelayedSwapRequest): Prom
     }
     throw routingError(409, "[relayed-swap] this swap intent is already consumed.");
   }
-  await assertIntentLive(row);
-
   const executionTxHash = ((req.executionTxHash ?? row.executionTxHash ?? "") as string).trim();
   if (!executionTxHash) {
     throw routingError(400, "[relayed-swap] executionTxHash is required — broadcast the swap first.");
   }
   assertTxHash("executionTxHash", executionTxHash);
+  await assertIntentVerifiable(row, executionTxHash);
   const consumed = await findExecutionConsumer(executionTxHash);
   if (consumed && !(consumed.kind === "flow" && consumed.id === row.id)) {
     throw routingError(409, "[relayed-swap] this transaction was already consumed by another swap or payment.");
@@ -570,19 +581,27 @@ export async function verifyFlowSwapRelayed(req: VerifyRelayedSwapRequest): Prom
   ) {
     throw routingError(503, "[relayed-swap] deployment drift — stored binding does not match the atomic family. Refusing.");
   }
-  // V3-direct (mainnet) has NO relay envelope: Circle-SCA server-broadcast
-  // relaying is a testnet-only path. Refuse before any RPC so a stale caller
-  // can never prove a relayed execution against mainnet bindings.
-  if (getUnitFlowExecutor(deployment) === "v3-direct") {
-    throw routingError(400, "[relayed-swap] relayed execution is not supported on V3-direct deployments.");
+  const executor = getUnitFlowExecutor(deployment);
+  // Mainnet uses the same Circle account relay but calls exactInputSingle
+  // without a wrapper. Reject even a stored/stale wrap hash before RPC.
+  const wrapTxHash: string | null = ((req.wrapTxHash ?? row.wrapTxHash ?? "") as string).trim() || null;
+  if (executor === "v3-direct" && (wrapTxHash || row.wrapTxHash || req.expectedWrapData)) {
+    throw routingError(400, "[relayed-swap] V3-direct swaps carry no wrap step — refusing a foreign wrap binding.");
+  }
+  if (!eqAddr(String(row.expectedPayer), ownerWallet) || !eqAddr(String(row.recipient), ownerWallet)) {
+    throw routingError(403, "[relayed-swap] stored payer/recipient must equal the owner wallet.");
   }
   const expiresAtSec = Math.floor(new Date(row.quoteExpiresAt).getTime() / 1000);
+  if (!Number.isSafeInteger(expiresAtSec) || expiresAtSec <= 0) {
+    throw routingError(500, "[relayed-swap] stored quote expiry is malformed — refusing.");
+  }
 
   // 1. Inner-call binding: extract the relayed inner call and prove it is
   // the bound execution (byte equality when the broadcast envelope is
   // supplied, plus execution-identity match against the stored binding).
-  // This block stays universal-router shaped (the executor gate above
-  // guarantees it) — exactInputSingle relay envelopes do not exist.
+  // The shared decoder selects the executor's ABI. For direct V3 its inputs
+  // contain the mined exactInputSingle bytes and commands is the '0x' sentinel,
+  // exactly as used by the builder's stored execution identity.
   const ev = await collectRelayTx(executionTxHash, req.rpcUrl);
   const inner = extractRelayedInner(ev.input, deployment.universalRouter, ownerWallet);
   if (inner.value !== 0n) {
@@ -598,8 +617,26 @@ export async function verifyFlowSwapRelayed(req: VerifyRelayedSwapRequest): Prom
     inputs: decoded.inputs,
     deadline: decoded.deadline,
   });
-  if (Number(decoded.deadline) !== expiresAtSec) {
+  if (decoded.deadline !== BigInt(expiresAtSec)) {
     throw routingError(403, "[relayed-swap] relayed execution deadline != quoted expiry.");
+  }
+  if (executor === "v3-direct") {
+    const params = decodeV3DirectExactInputSingle(inner.innerData);
+    if (!eqAddr(params.recipient, ownerWallet)) {
+      throw routingError(403, "[relayed-swap] exactInputSingle recipient != owner wallet.");
+    }
+    if (!eqAddr(params.tokenIn, String(row.tokenInSwap)) || !eqAddr(params.tokenOut, String(row.tokenOutSwap))) {
+      throw routingError(403, "[relayed-swap] exactInputSingle tokens != stored swap legs.");
+    }
+    if (params.amountIn <= 0n || params.amountIn !== BigInt(String(row.inputAmountSwap))) {
+      throw routingError(403, "[relayed-swap] exactInputSingle input != stored input.");
+    }
+    if (params.amountOutMinimum <= 0n || params.amountOutMinimum !== BigInt(String(row.minOutputSwap))) {
+      throw routingError(403, "[relayed-swap] exactInputSingle minimum != stored minimum.");
+    }
+    if (params.fee !== Number(row.feeTier) || params.sqrtPriceLimitX96 !== 0n) {
+      throw routingError(403, "[relayed-swap] exactInputSingle fee/price limit != stored execution terms.");
+    }
   }
 
   // 2. Quote-validity window: inclusion inside the live quote.
@@ -614,6 +651,7 @@ export async function verifyFlowSwapRelayed(req: VerifyRelayedSwapRequest): Prom
       address: row.poolAddress as `0x${string}`,
       abi: MIN_TOKEN_ABI,
       functionName: "token0",
+      blockNumber: ev.blockNumber,
     });
   }).catch(() => null)) as string | null;
   if (!poolToken0 || !ADDRESS_RE.test(poolToken0)) {
@@ -648,10 +686,8 @@ export async function verifyFlowSwapRelayed(req: VerifyRelayedSwapRequest): Prom
 
   // 5. Executor-aware USDC-leg wrap linkage (Deposit mint + ordering).
   // Universal-router (testnet): required for USDC-leg inputs. V3-direct
-  // (mainnet): unreachable — the executor gate above already refused — so no
-  // second branch is needed here; this block stays testnet-shaped.
-  let wrapTxHash: string | null = ((req.wrapTxHash ?? row.wrapTxHash ?? "") as string).trim() || null;
-  if (row.inputSymbol === "USDC") {
+  // (mainnet): native USDC is already the swap token; no wrap exists.
+  if (executor !== "v3-direct" && row.inputSymbol === "USDC") {
     if (!wrapTxHash) {
       throw routingError(400, "[relayed-swap] USDC-leg swaps require the WUSDC.deposit wrap transaction hash.");
     }
@@ -672,16 +708,16 @@ export async function verifyFlowSwapRelayed(req: VerifyRelayedSwapRequest): Prom
 
   // 6. Canonical actuals (same dust rule as the direct path: USDC-output
   // floors sub-micro dust that stays in the wallet as WUSDC).
-  const actualInput = canonicalFromSwapUnits(row.inputSymbol, BigInt(String(row.inputAmountSwap))).toString();
+  const actualInput = canonicalFromSwapUnits(row.inputSymbol, BigInt(String(row.inputAmountSwap)), deployment).toString();
   let actualOutput: string;
-  if (String(row.outputSymbol).toUpperCase() === "USDC") {
+  if (executor !== "v3-direct" && String(row.outputSymbol).toUpperCase() === "USDC") {
     const floored = actualOutputSwap - (actualOutputSwap % UNITFLOW_6_TO_18_SCALE);
     if (floored <= 0n) {
       throw routingError(503, "[relayed-swap] USDC-leg output below one micro-USDC — refusing.");
     }
     actualOutput = (floored / UNITFLOW_6_TO_18_SCALE).toString();
   } else {
-    actualOutput = canonicalFromSwapUnits(row.outputSymbol, actualOutputSwap).toString();
+    actualOutput = canonicalFromSwapUnits(row.outputSymbol, actualOutputSwap, deployment).toString();
   }
 
   // 7. Atomic claim: same advisory-lock + cross-table recheck machinery as
@@ -700,8 +736,11 @@ export async function verifyFlowSwapRelayed(req: VerifyRelayedSwapRequest): Prom
         }
         throw routingError(409, "[relayed-swap] this swap intent is already consumed.");
       }
+      // Recheck the stored broadcast/status under the atomic claim. EXPIRED
+      // is eligible only for that same hash; inclusion was proven above.
+      await assertIntentVerifiable(live, executionTxHash);
       const updated = await db.flowSwapIntent.update({
-        where: { id: row.id },
+        where: { id: row.id, status: live.status, executionTxHash: row.executionTxHash ?? null },
         data: {
           status: "EXECUTED",
           executionTxHash,
