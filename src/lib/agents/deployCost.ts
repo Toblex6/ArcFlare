@@ -17,26 +17,39 @@ export function deploymentRequestId(id: string, step: string) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 export function registrationCost(fee: any, cap = '0.10') {
-  // Wallet-specific estimation includes ERC-4337 verification/deployment gas.
-  // Require all SCA fields instead of accepting an EOA-only estimate.
-  for (const field of ['callGasLimit', 'verificationGasLimit', 'preVerificationGas']) {
-    if (typeof fee?.[field] !== 'string' || !/^\d+$/.test(fee[field]) || BigInt(fee[field]) <= 0n) {
-      throw new AgentDeploymentError('Smart-wallet deployment overhead missing from registration estimate.');
+  const fields = ['callGasLimit', 'verificationGasLimit', 'preVerificationGas'];
+  // Circle can omit SCA-specific fields. Missing is not the same as malformed:
+  // do not turn explicitly invalid provider data into a usable quote.
+  for (const field of fields) {
+    const value = fee?.[field];
+    if (value != null && (typeof value !== 'string' || !/^\d+$/.test(value) || BigInt(value) <= 0n)) {
+      throw new AgentDeploymentError('Invalid smart-wallet gas estimate.');
     }
   }
-  const networkFee = units(fee?.medium?.networkFee);
-  if (networkFee <= 0n) throw new AgentDeploymentError('Invalid registration fee estimate.');
+  const hasOverhead = fields.every(field => fee?.[field] != null);
+  const networkFee = fee?.medium?.networkFee == null && !hasOverhead ? 0n : units(fee?.medium?.networkFee);
+  if (networkFee <= 0n && fee?.medium?.networkFee != null) throw new AgentDeploymentError('Invalid registration fee estimate.');
   const limit = units(cap);
   if (limit <= 0n) throw new AgentDeploymentError('Invalid registration cost cap.');
-  // At least the full ERC-4337 gas budget at maxFee, even if networkFee omitted overhead.
-  const gas = BigInt(fee.callGasLimit) + BigInt(fee.verificationGasLimit) + BigInt(fee.preVerificationGas);
-  const maxFee = units(fee.medium.maxFee); // gwei, converted below
+  // Conservative register(string) planning budget, NOT measured SCA overhead or
+  // a submitted gas limit. Keep the larger partial budget if Circle supplied one.
+  const reportedGas = fields.reduce((sum, field) => sum + BigInt(fee?.[field] ?? '0'), 0n);
+  const fallbackGasLimit = 1000000n;
+  const gas = hasOverhead || reportedGas > fallbackGasLimit ? reportedGas : fallbackGasLimit;
+  const maxFee = units(fee?.medium?.maxFee); // gwei, converted below
   if (maxFee <= 0n) throw new AgentDeploymentError('Invalid registration gas price.');
   const scaFee = (gas * maxFee + 10n ** 9n - 1n) / 10n ** 9n;
-  const buffered = ((networkFee > scaFee ? networkFee : scaFee) * 125n + 99n) / 100n;
+  const bufferPercent = hasOverhead ? 25 : 100;
+  const buffered = ((networkFee > scaFee ? networkFee : scaFee) * BigInt(100 + bufferPercent) + 99n) / 100n;
   const estimatedCostUSDC = display(buffered);
   return { estimatedCostUSDC, capUSDC: display(limit), underCap: units(estimatedCostUSDC) < limit,
-    bufferPercent: 25, includesFirstTransactionOverhead: true };
+    bufferPercent, includesFirstTransactionOverhead: hasOverhead,
+    estimationMethod: hasOverhead ? 'smart-wallet-gas' : 'conservative-register-gas',
+    ...(hasOverhead ? {} : { assumedGasLimit: gas.toString() }),
+    // A fee quote, SCA account type, and sponsorship feature flags are NOT proof
+    // of who paid. Circle's estimate does not identify a transaction fee payer.
+    paymentSource: 'unverified',
+    paymentSourceEvidence: 'Payment source unverified: this estimate does not establish wallet-paid fees or Gas Station sponsorship.' };
 }
 
 // Only injected persistence/SDK dependencies. Tests never instantiate a DB or wallet client.
