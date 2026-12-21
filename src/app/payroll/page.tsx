@@ -77,6 +77,10 @@ export default function PayrollPage() {
   const [running, setRunning] = useState(false);
   const [runResult, setRunResult] = useState<any>(null);
   const [runError, setRunError] = useState<string | null>(null);
+  // One idempotency key per logical payroll submission; kept across a
+  // transport failure so a manual retry replays the server-side batch
+  // instead of double-paying. Cleared once the server answers.
+  const idempotencyKeyRef = React.useRef<string | null>(null);
 
   const [lookupRef, setLookupRef] = useState('');
   const [lookupLoading, setLookupLoading] = useState(false);
@@ -120,12 +124,18 @@ export default function PayrollPage() {
       if (validRecipients.length === 0)
         throw new Error('Add at least one recipient with an address and amount.');
 
+      idempotencyKeyRef.current ??= globalThis.crypto?.randomUUID?.()
+        ?? `payroll-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const res = await fetch('/api/payroll/run', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKeyRef.current,
+        },
         body: JSON.stringify({ payerSCA, payerWalletId, recipients: validRecipients }),
       });
       const data = await res.json();
+      idempotencyKeyRef.current = null;
       if (!data.success) throw new Error(data.error);
       setRunResult(data);
     } catch (e: any) {

@@ -63,9 +63,10 @@ const XFF = (t: string) => `ext-multi-${t}-${RUN}-${++xffN}`;
 const wallets: string[] = [];
 const intentIds: string[] = [];
 const mkWallet = () => { const w = ethers.Wallet.createRandom().address; wallets.push(w); return w; };
-function mkReq(url: string, opts: { method?: string; token?: string; body?: unknown; xff: string }): NextRequest {
+function mkReq(url: string, opts: { method?: string; token?: string; body?: unknown; xff: string; idempotencyKey?: string }): NextRequest {
   const headers: Record<string, string> = { "content-type": "application/json", "x-forwarded-for": opts.xff };
   if (opts.token) headers.cookie = `consumer_token=${opts.token}`;
+  if (opts.idempotencyKey) headers["idempotency-key"] = opts.idempotencyKey;
   return new NextRequest(url, { method: opts.method ?? "GET", headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined } as any);
 }
 const json = async (res: any) => { try { return await res.json(); } catch { return {}; } };
@@ -262,7 +263,7 @@ async function main() {
     ok("CIRCLE session refused on external intent", c1.status === 403 && c1b.code === "CIRCLE_CANNOT_USE_EXTERNAL_BRIDGE", `status=${c1.status} code=${c1b.code}`);
 
     // Legacy CIRCLE path unchanged: Arc-only refusal.
-    const leg = await legacyBridgePOST(mkReq("http://t/api/cctp/transfer", { method: "POST", token: tCircle, body: { fromChain: "Base_Sepolia", toChain: "Arc_Testnet", amount: "1", recipient: wCircle }, xff: XFF("leg") }) as any);
+    const leg = await legacyBridgePOST(mkReq("http://t/api/cctp/transfer", { method: "POST", token: tCircle, idempotencyKey: XFF("leg-key"), body: { fromChain: "Base_Sepolia", toChain: "Arc_Testnet", amount: "1", recipient: wCircle }, xff: XFF("leg") }) as any);
     const legB = await json(leg);
     ok("CIRCLE legacy bridge still Arc-only", leg.status === 400 && legB.code === "BRIDGE_SOURCE_UNSUPPORTED", `code=${legB.code}`);
 

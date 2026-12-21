@@ -45,7 +45,7 @@ import {
   prismaTrackedTransferStore,
   TransferInProgressError,
 } from '@/src/lib/payments/trackedTransfer';
-import { createPublicClient, http, erc20Abi } from 'viem';
+import { createPublicClient, http, erc20Abi, parseUnits } from 'viem';
 import { getArcChain, getNetworkConfig } from '@/lib/config/network';
 const arcTestnet = getArcChain();
 
@@ -148,7 +148,7 @@ async function postHandler(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return NextResponse.json({ error: `could not read source USDC balance: ${e.message}` }, { status: 502 });
   }
-  const amountWei = BigInt(Math.round(parseFloat(amountStr) * 1_000_000));
+  const amountWei = parseUnits(amountStr, 6);
   if (sourceBalance < amountWei) {
     return NextResponse.json(
       { error: `Insufficient USDC in merchant wallet ${sourceAddress.slice(0, 10)}…: has ${(Number(sourceBalance) / 1e6).toFixed(4)}, needs ${amountStr}.` },
@@ -158,11 +158,17 @@ async function postHandler(req: NextRequest, ctx: { params: Promise<{ id: string
 
   // Measure the destination's actual received delta (the Arc network applies a
   // per-transfer fee on top of the amount, so the ledger records what truly
-  // arrived — never assume).
-  let destBefore = 0n;
+  // arrived — never assume). Fail closed: without a reliable baseline we
+  // cannot measure the delta, so no transfer is attempted.
+  let destBefore: bigint;
   try {
     destBefore = await readUsdcBalance(destAddress);
-  } catch {}
+  } catch (e: any) {
+    return NextResponse.json(
+      { error: `could not read destination USDC balance: ${e?.message ?? 'RPC error'}` },
+      { status: 502 }
+    );
+  }
 
   // P1-3: tenant guard on the idempotency scope (merchant/withdraw parity) —
   // a key bound to another merchant's credit replays as 409, never as funds.

@@ -16,6 +16,7 @@
 // Protected by x402 — $0.002 per brain call
 
 import { NextRequest, NextResponse } from "next/server";
+import { randomUUID } from "node:crypto";
 import { withGateway } from "@/lib/x402";
 import { x402UnavailableResponse } from "@/lib/x402/availability";
 import { prisma } from "@/lib/prisma";
@@ -485,7 +486,7 @@ async function executeTool(name: string, input: any, baseUrl: string): Promise<a
     case "run_agent_payroll": {
       const res = await fetch(`${baseUrl}/api/payroll/run`, {
         method: "POST",
-        headers,
+        headers: { ...headers, "Idempotency-Key": randomUUID() },
         body: JSON.stringify({
           payerSCA: process.env.AGENT_OWNER_WALLET_ADDRESS,
           payerWalletId: process.env.AGENT_OWNER_WALLET_ID,
@@ -538,16 +539,16 @@ async function executeTool(name: string, input: any, baseUrl: string): Promise<a
 
     // ── 8. Cross-chain Routing ────────────────────────────────────────────────
     case "route_cross_chain": {
+      // Field names match POST /api/cctp/transfer's contract exactly:
+      // fromChain / toChain / amount / recipient (+ mandatory Idempotency-Key).
       const res = await fetch(`${baseUrl}/api/cctp/transfer`, {
         method: "POST",
-        headers,
+        headers: { ...headers, "Idempotency-Key": randomUUID() },
         body: JSON.stringify({
-          senderSCA: process.env.AGENT_OWNER_WALLET_ADDRESS,
-          senderWalletId: process.env.AGENT_OWNER_WALLET_ID,
-          destinationAddress: input.destinationAddress,
+          fromChain: input.sourceChain || getNetworkConfig().circleBlockchain,
+          toChain: input.destinationChain,
           amount: input.amount,
-          sourceChain: input.sourceChain || getNetworkConfig().circleBlockchain,
-          destinationChain: input.destinationChain,
+          recipient: input.destinationAddress,
         }),
       });
       return res.json();

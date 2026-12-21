@@ -21,6 +21,8 @@
 // status has to be re-checked afterward, not this call it will.
 
 import { NextRequest, NextResponse } from 'next/server';
+import { createHash } from 'node:crypto';
+import { request as httpsRequest } from 'node:https';
 import { prisma } from '@/lib/prisma';
 import { resolveMerchant } from '@/lib/middleware/withMerchantAuth';
 import { resolveWalletProvider } from '@/lib/wallet/resolve';
@@ -31,6 +33,8 @@ import { parseUnits } from 'viem';
 import { explorerTxUrl } from "@/lib/config/network";
 import { enforceSpendLimit } from '@/lib/agents/spendWindow';
 import { checkRateLimit } from '@/src/lib/ratelimit';
+import { assertSafeTargetUrl } from '@/lib/security/ssrfGuard';
+import { buildPinnedHttpsRequestOptions } from '@/lib/security/pinnedHttpsRequest';
 
 interface PayrollRecipient {
   recipientSCA: string;
@@ -52,6 +56,38 @@ function normalizeAmount(raw: unknown): string | null {
   const n = parseFloat(str);
   if (!Number.isFinite(n) || n <= 0) return null;
   return str;
+}
+
+// Outbound payroll webhook dispatch. Re-validates the target at send time
+// (DNS-rebinding guard) and connects to the validated address directly while
+// keeping the original Host/SNI. Never follows redirects; failures are
+// swallowed because the batch has already completed.
+async function dispatchPayrollWebhook(rawUrl: string, payload: string): Promise<void> {
+  const safe = await assertSafeTargetUrl(rawUrl);
+  if (!safe.ok) return;
+  for (const address of safe.addresses) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const requestOptions = buildPinnedHttpsRequestOptions(rawUrl, address, 'POST', {
+          'Content-Type': 'application/json',
+          'Content-Length': String(Buffer.byteLength(payload)),
+        });
+        const req = httpsRequest(
+          { ...requestOptions, signal: AbortSignal.timeout(5000) },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve());
+            res.on('error', reject);
+          }
+        );
+        req.on('error', reject);
+        req.end(payload);
+      });
+      return;
+    } catch {
+      // Try the next validated address; give up silently if all fail.
+    }
+  }
 }
 
 // ── POST /api/payroll/run ─────────────────────────────────────────────────────
@@ -80,6 +116,25 @@ async function runPayrollHandler(request: NextRequest) {
     } catch (tokenError: any) {
       return NextResponse.json(
         { success: false, error: tokenError.message },
+        { status: 400 }
+      );
+    }
+
+    // Idempotency-Key is mandatory on every fund-moving payroll POST. The
+    // canonical transport is the Idempotency-Key header; the legacy body
+    // field is accepted when both are absent, but conflicting values fail.
+    const headerIdemKey = request.headers.get('idempotency-key')?.trim() ?? '';
+    const bodyIdemKey = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
+    if (headerIdemKey && bodyIdemKey && headerIdemKey !== bodyIdemKey) {
+      return NextResponse.json(
+        { success: false, error: 'Conflicting Idempotency-Key header and body idempotencyKey.' },
+        { status: 400 }
+      );
+    }
+    const rawIdemKey = headerIdemKey || bodyIdemKey;
+    if (!rawIdemKey || rawIdemKey.length > 120) {
+      return NextResponse.json(
+        { success: false, error: 'Idempotency-Key header (1-120 chars) is required.' },
         { status: 400 }
       );
     }
@@ -132,59 +187,94 @@ async function runPayrollHandler(request: NextRequest) {
     recipients.length = 0;
     recipients.push(...normalized);
 
-    // ── H8: idempotency — a retried POST with the same idempotencyKey must
-    // replay the ORIGINAL batch, never pay the recipients again. The batch
-    // record is created only if the deterministic batchRef is unused; a
-    // unique-violation race (concurrent duplicate) also replays.
-    const idemRef = idempotencyKey ? `payroll_idem_${String(idempotencyKey).slice(0, 120)}` : null;
-    if (idemRef) {
-      const existing = await (prisma as any).payrollBatch.findUnique({ where: { batchRef: idemRef } });
-      if (existing) {
-        // Wrong-token rejection on replay: a retried POST naming a DIFFERENT
-        // token than the original batch replays nothing — it is refused
-        // instead of paying (or appearing to pay) in the wrong asset.
-        if (currency != null || tokenAddress != null) {
-          const existingToken = (() => {
-            try {
-              return resolveCurrency({ currency: existing.currency, tokenAddress: existing.tokenAddress });
-            } catch {
-              return null;
-            }
-          })();
-          if (!existingToken || existingToken.address.toLowerCase() !== token.address.toLowerCase()) {
-            return NextResponse.json(
-              {
-                success: false,
-                error: `idempotencyKey replay token mismatch: original batch ${idemRef} is ${existingToken?.symbol ?? existing?.currency ?? 'unknown'} but this request names ${token.symbol} — refusing to replay across tokens.`,
-              },
-              { status: 400 }
-            );
-          }
-        }
-        return NextResponse.json({
-          success: true,
-          replayed: true,
-          batchRef: existing.batchRef,
-          status: existing.status,
-          totalAmount: existing.totalAmount,
-          currency: existing.currency,
-          tokenAddress: existing.tokenAddress,
-          recipientCount: existing.recipientCount,
-          successCount: existing.successCount,
-          failedCount: existing.failedCount,
-          results: existing.results ?? [],
-        });
+    // Webhook URLs are user-supplied outbound targets: validate before any
+    // batch row or transfer exists, and fail closed (400) on unsafe targets.
+    const normalizedWebhookUrl =
+      webhookUrl === undefined || webhookUrl === null || webhookUrl === ''
+        ? null
+        : String(webhookUrl).trim();
+    if (normalizedWebhookUrl) {
+      const safeWebhook = await assertSafeTargetUrl(normalizedWebhookUrl);
+      if (!safeWebhook.ok) {
+        return NextResponse.json(
+          { success: false, error: `Invalid webhookUrl: ${safeWebhook.reason}` },
+          { status: 400 }
+        );
       }
+    }
+
+    // ── H8: idempotency — a retried POST with the same Idempotency-Key must
+    // replay the ORIGINAL batch for the SAME merchant, never pay the
+    // recipients again and never replay another tenant's batch. The stored
+    // batchRef is derived from sha256(merchantId + ":" + key), so two
+    // merchants using the same client key can never collide.
+    const scopedIdemRef = `payroll_idem_${createHash('sha256')
+      .update(`${merchant.id}:${rawIdemKey}`)
+      .digest('hex')
+      .slice(0, 48)}`;
+    // Legacy rollout compatibility: rows created before owner-scoping used
+    // the raw key. A same-merchant retry replays that row; any foreign row
+    // is a 409, never a replay.
+    const legacyIdemRef = `payroll_idem_${rawIdemKey}`;
+    let existing = await (prisma as any).payrollBatch.findUnique({ where: { batchRef: scopedIdemRef } });
+    if (!existing && legacyIdemRef !== scopedIdemRef) {
+      existing = await (prisma as any).payrollBatch.findUnique({ where: { batchRef: legacyIdemRef } });
+    }
+    if (existing) {
+      if (existing.merchantId !== merchant.id) {
+        return NextResponse.json(
+          { success: false, error: 'Idempotency key already in use.' },
+          { status: 409 }
+        );
+      }
+      // Wrong-token rejection on replay: a retried POST naming a DIFFERENT
+      // token than the original batch replays nothing — it is refused
+      // instead of paying (or appearing to pay) in the wrong asset.
+      const existingToken = (() => {
+        try {
+          return resolveCurrency({ currency: existing.currency, tokenAddress: existing.tokenAddress });
+        } catch {
+          return null;
+        }
+      })();
+      if (!existingToken || existingToken.address.toLowerCase() !== token.address.toLowerCase()) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Idempotency key replay token mismatch: original batch ${existing.batchRef} is ${existingToken?.symbol ?? existing?.currency ?? 'unknown'} but this request names ${token.symbol} — refusing to replay across tokens.`,
+          },
+          { status: 400 }
+        );
+      }
+      return NextResponse.json({
+        success: true,
+        replayed: true,
+        batchRef: existing.batchRef,
+        status: existing.status,
+        totalAmount: existing.totalAmount,
+        currency: existing.currency,
+        tokenAddress: existing.tokenAddress,
+        recipientCount: existing.recipientCount,
+        successCount: existing.successCount,
+        failedCount: existing.failedCount,
+        results: existing.results ?? [],
+      });
     }
 
     const walletProvider = await resolveWalletProvider(merchant.id);
     const payerSCA = await walletProvider.getAddress();
 
-    const batchRef = idemRef ?? `payroll_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-    const totalAmount = recipients.reduce(
-      (sum: number, r: PayrollRecipient) => sum + parseFloat(r.amount as any),
-      0
+    const batchRef = scopedIdemRef;
+    // Exact base-unit arithmetic: sum recipient amounts with parseUnits
+    // instead of float multiplication/rounding.
+    const totalUnits = recipients.reduce(
+      (sum: bigint, r: PayrollRecipient) => sum + parseUnits(String(r.amount), token.decimals),
+      0n
     );
+    const totalAmount = Number(totalUnits) / 10 ** token.decimals;
+    const totalMicros = token.decimals === 6
+      ? totalUnits
+      : parseUnits(totalAmount.toFixed(6), 6);
 
     // ── Spend-limit gate (audit: spend-limit gap) — BEFORE any transfer
     // executes. Composes the on-chain ArcFlareSpendLimit pre-flight with the
@@ -193,7 +283,7 @@ async function runPayrollHandler(request: NextRequest) {
     // same payer can't jointly exceed the cap by racing.
     const spendGate = await enforceSpendLimit({
       payerAddress: payerSCA,
-      amountMicros: BigInt(Math.round(totalAmount * 1e6)),
+      amountMicros: totalMicros,
       context: `payroll/run:${batchRef}`,
     });
     if (!spendGate.allowed) {
@@ -220,16 +310,35 @@ async function runPayrollHandler(request: NextRequest) {
           tokenAddress: token.address,
           recipientCount: recipients.length,
           status: 'PROCESSING',
-          webhookUrl: webhookUrl || null,
+          webhookUrl: normalizedWebhookUrl,
           merchantId: merchant.id,
         },
       });
     } catch (createError: any) {
       // Unique batchRef violation = a concurrent identical request won the
       // race — replay its batch instead of double-paying.
-      if (idemRef && createError?.code === 'P2002') {
-        const winner = await (prisma as any).payrollBatch.findUnique({ where: { batchRef: idemRef } });
+      if (createError?.code === 'P2002') {
+        const winner = await (prisma as any).payrollBatch.findUnique({ where: { batchRef: scopedIdemRef } });
         if (winner) {
+          if (winner.merchantId !== merchant.id) {
+            return NextResponse.json(
+              { success: false, error: 'Idempotency key already in use.' },
+              { status: 409 }
+            );
+          }
+          const winnerToken = (() => {
+            try {
+              return resolveCurrency({ currency: winner.currency, tokenAddress: winner.tokenAddress });
+            } catch {
+              return null;
+            }
+          })();
+          if (!winnerToken || winnerToken.address.toLowerCase() !== token.address.toLowerCase()) {
+            return NextResponse.json(
+              { success: false, error: 'Idempotency key replay token mismatch — refusing to replay across tokens.' },
+              { status: 400 }
+            );
+          }
           return NextResponse.json({
             success: true,
             replayed: true,
@@ -381,7 +490,7 @@ async function runPayrollHandler(request: NextRequest) {
       if (payerAgentId) {
         for (const r of results) {
           if (r.status !== "SUCCESS" || !r.txHash) continue;
-          const amt = BigInt(Math.round(parseFloat(String(r.amount)) * 10 ** token.decimals));
+          const amt = parseUnits(String(r.amount), token.decimals);
           const recipientAgentId = await resolveAgentIdBySca(r.recipientSCA).catch(() => null);
           try {
             await recordLedgerEntry({
@@ -415,11 +524,10 @@ async function runPayrollHandler(request: NextRequest) {
       }
     } catch (e: any) { console.error("[ledger] payroll instrumentation error:", e.message); }
 
-    if (webhookUrl && finalStatus !== 'AWAITING_SIGNATURES') {
-      fetch(webhookUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+    if (normalizedWebhookUrl && finalStatus !== 'AWAITING_SIGNATURES') {
+      void dispatchPayrollWebhook(
+        normalizedWebhookUrl,
+        JSON.stringify({
           event: 'payroll.completed',
           batchRef,
           status: finalStatus,
@@ -429,8 +537,8 @@ async function runPayrollHandler(request: NextRequest) {
           successCount,
           failedCount,
           results,
-        }),
-      }).catch(() => { });
+        })
+      ).catch(() => { });
     }
 
     console.log(

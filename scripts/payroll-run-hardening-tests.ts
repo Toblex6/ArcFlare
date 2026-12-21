@@ -3,8 +3,9 @@
 // H8 — /api/payroll/run hardening:
 //   1. strict amount validation (negative / NaN / malformed / >6 decimals
 //      / bad recipientSCA → 400, nothing created)
-//   2. idempotency: same idempotencyKey → replay of the ORIGINAL batch
-//      (exactly one batch row; the replay never re-executes payments)
+//   2. idempotency: same Idempotency-Key → replay of the ORIGINAL batch
+//      for the same merchant (exactly one batch row; the replay never
+//      re-executes payments); missing key → 400; token mismatch → 400
 //   3. concurrent duplicates with one key → both 200, exactly one batch row
 //   4. GET tenant scoping: merchant B cannot read merchant A's batch (404)
 //
@@ -62,6 +63,7 @@ async function main() {
 
   const deadRecipient = '0x000000000000000000000000000000000000dEaD';
   const tag = `h8-${Date.now()}`;
+  const createdRefs: string[] = [];
 
   // ── 1. Validation ────────────────────────────────────────────────────
   console.log('[validation]');
@@ -83,18 +85,25 @@ async function main() {
 
   // ── 2. Idempotency ───────────────────────────────────────────────────
   console.log('[idempotency]');
+  const noKey = await fetch(`${BASE}/api/payroll/run`, {
+    method: 'POST',
+    headers: headersA,
+    body: JSON.stringify({ recipients: [{ recipientSCA: deadRecipient, amount: '0.001' }] }),
+  });
+  ok('missing Idempotency-Key → 400', noKey.status === 400, `got ${noKey.status}`);
+
   const idemKey = `${tag}-key`;
   const first = await fetch(`${BASE}/api/payroll/run`, {
     method: 'POST',
-    headers: headersA,
+    headers: { ...headersA, 'Idempotency-Key': idemKey },
     body: JSON.stringify({
-      idempotencyKey: idemKey,
       recipients: [{ recipientSCA: deadRecipient, amount: '0.001', label: 'h8' }],
     }),
   });
   const firstBody = await first.json().catch(() => ({}));
   ok('first POST accepted (200)', first.status === 200, `got ${first.status} ${firstBody.error ?? ''}`);
   const batchRef = firstBody.batchRef;
+  if (batchRef) createdRefs.push(batchRef);
   ok('batchRef returned', typeof batchRef === 'string' && batchRef.startsWith('payroll_idem_'), batchRef);
 
   const rowsAfterFirst = await prisma.payrollBatch.count({ where: { batchRef } });
@@ -102,9 +111,8 @@ async function main() {
 
   const second = await fetch(`${BASE}/api/payroll/run`, {
     method: 'POST',
-    headers: headersA,
+    headers: { ...headersA, 'Idempotency-Key': idemKey },
     body: JSON.stringify({
-      idempotencyKey: idemKey,
       recipients: [{ recipientSCA: deadRecipient, amount: '0.001', label: 'h8' }],
     }),
   });
@@ -119,23 +127,34 @@ async function main() {
   const rowsAfterSecond = await prisma.payrollBatch.count({ where: { batchRef } });
   ok('still exactly one batch row after duplicate POST', rowsAfterSecond === 1, `count ${rowsAfterSecond}`);
 
+  const wrongToken = await fetch(`${BASE}/api/payroll/run`, {
+    method: 'POST',
+    headers: { ...headersA, 'Idempotency-Key': idemKey },
+    body: JSON.stringify({
+      currency: 'EURC',
+      recipients: [{ recipientSCA: deadRecipient, amount: '0.001', label: 'h8' }],
+    }),
+  });
+  ok('same key with a different token → 400 (no cross-token replay)', wrongToken.status === 400, `got ${wrongToken.status}`);
+
   // ── 3. Concurrent duplicates ─────────────────────────────────────────
   console.log('[concurrency]');
   const idemKey2 = `${tag}-key2`;
   const [c1, c2] = await Promise.all([
     fetch(`${BASE}/api/payroll/run`, {
       method: 'POST',
-      headers: headersA,
-      body: JSON.stringify({ idempotencyKey: idemKey2, recipients: [{ recipientSCA: deadRecipient, amount: '0.001' }] }),
+      headers: { ...headersA, 'Idempotency-Key': idemKey2 },
+      body: JSON.stringify({ recipients: [{ recipientSCA: deadRecipient, amount: '0.001' }] }),
     }),
     fetch(`${BASE}/api/payroll/run`, {
       method: 'POST',
-      headers: headersA,
-      body: JSON.stringify({ idempotencyKey: idemKey2, recipients: [{ recipientSCA: deadRecipient, amount: '0.001' }] }),
+      headers: { ...headersA, 'Idempotency-Key': idemKey2 },
+      body: JSON.stringify({ recipients: [{ recipientSCA: deadRecipient, amount: '0.001' }] }),
     }),
   ]);
   const bodies = await Promise.all([c1.json().catch(() => ({})), c2.json().catch(() => ({}))]);
   const refs = bodies.map((b: any) => b.batchRef).filter(Boolean);
+  if (refs[0]) createdRefs.push(refs[0]);
   ok('both concurrent POSTs answered 200', c1.status === 200 && c2.status === 200, `got ${c1.status}/${c2.status}`);
   ok('both resolve to the same batchRef', refs.length === 2 && refs[0] === refs[1], JSON.stringify(refs));
   const rowsConc = await prisma.payrollBatch.count({ where: { batchRef: refs[0] } });
@@ -151,7 +170,9 @@ async function main() {
   ok('unauthenticated GET → 401', unauthGet.status === 401, `got ${unauthGet.status}`);
 
   // ── cleanup ──────────────────────────────────────────────────────────
-  await prisma.payrollBatch.deleteMany({ where: { batchRef: { startsWith: `payroll_idem_${tag}` } } }).catch(() => {});
+  if (createdRefs.length) {
+    await prisma.payrollBatch.deleteMany({ where: { batchRef: { in: createdRefs } } }).catch(() => {});
+  }
   await prisma.$disconnect();
 
   console.log(`\npayroll-run-hardening-tests: ${checks} checks, ${failures} failures`);
