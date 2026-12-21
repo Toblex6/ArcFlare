@@ -20,6 +20,15 @@
 import { lookup } from "dns/promises";
 import { isIP } from "net";
 
+export type SafeTargetAddress = {
+  address: string;
+  family: 4 | 6;
+};
+
+export type SafeTargetUrlResult =
+  | { ok: true; addresses: SafeTargetAddress[] }
+  | { ok: false; reason: string };
+
 const BLOCKED_HOSTNAMES = new Set(["localhost"]);
 
 function ipv4ToInt(ip: string): number | null {
@@ -34,15 +43,18 @@ function ipv4ToInt(ip: string): number | null {
   return out;
 }
 
-function ipv4InCidr(ip: string, cidr: string): boolean {
+function ipv4IntInCidr(ipInt: number, cidr: string): boolean {
   const [base, bitsStr] = cidr.split("/");
   const bits = Number(bitsStr);
-  const ipInt = ipv4ToInt(ip);
-  if (ipInt === null) return false;
   const baseInt = ipv4ToInt(base);
   if (baseInt === null) return false;
   const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
   return (ipInt & mask) === (baseInt & mask);
+}
+
+function ipv4InCidr(ip: string, cidr: string): boolean {
+  const ipInt = ipv4ToInt(ip);
+  return ipInt !== null && ipv4IntInCidr(ipInt, cidr);
 }
 
 const BLOCKED_IPV4_CIDRS = [
@@ -66,20 +78,116 @@ function isBlockedIpv4(ip: string): boolean {
   return BLOCKED_IPV4_CIDRS.some((cidr) => ipv4InCidr(ip, cidr));
 }
 
+function isBlockedIpv4Int(ipInt: number): boolean {
+  return BLOCKED_IPV4_CIDRS.some((cidr) => ipv4IntInCidr(ipInt, cidr));
+}
+
+function parseIpv6Groups(ip: string): number[] | null {
+  let normalized = ip.toLowerCase().replace(/^\[|\]$/g, "");
+  const zoneIndex = normalized.indexOf("%");
+  if (zoneIndex !== -1) normalized = normalized.slice(0, zoneIndex);
+  if (!normalized.includes(":")) return null;
+
+  // Convert a trailing dotted IPv4 form to two hex groups.
+  const lastColon = normalized.lastIndexOf(":");
+  const tail = normalized.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    const v4 = ipv4ToInt(tail);
+    if (v4 === null) return null;
+    normalized =
+      normalized.slice(0, lastColon + 1) +
+      ((v4 >>> 16) & 0xffff).toString(16) +
+      ":" +
+      (v4 & 0xffff).toString(16);
+  }
+
+  const halves = normalized.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  if (halves.length === 1 && left.length !== 8) return null;
+  if (halves.length === 2 && left.length + right.length >= 8) return null;
+
+  const groups: number[] = [];
+  const parseGroups = (parts: string[]): number[] | null => {
+    const out: number[] = [];
+    for (const part of parts) {
+      if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+      out.push(parseInt(part, 16));
+    }
+    return out;
+  };
+  const leftGroups = parseGroups(left);
+  const rightGroups = parseGroups(right);
+  if (!leftGroups || !rightGroups) return null;
+  groups.push(...leftGroups);
+  if (halves.length === 2) {
+    const missing = 8 - leftGroups.length - rightGroups.length;
+    if (missing < 0) return null;
+    for (let i = 0; i < missing; i++) groups.push(0);
+  }
+  groups.push(...rightGroups);
+  return groups.length === 8 ? groups : null;
+}
+
+function embeddedIpv4(groups: number[]): number | null {
+  if (groups.length !== 8) return null;
+  // IPv4-mapped ::ffff:a.b.c.d
+  if (
+    groups[0] === 0 &&
+    groups[1] === 0 &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    groups[4] === 0 &&
+    groups[5] === 0xffff
+  ) {
+    return ((groups[6] & 0xffff) << 16) | (groups[7] & 0xffff);
+  }
+  // IPv4-compatible ::a.b.c.d (deprecated, still treat as embedded IPv4)
+  if (
+    groups[0] === 0 &&
+    groups[1] === 0 &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    groups[4] === 0 &&
+    groups[5] === 0
+  ) {
+    return ((groups[6] & 0xffff) << 16) | (groups[7] & 0xffff);
+  }
+  // NAT64 well-known prefix 64:ff9b::/96
+  if (
+    groups[0] === 0x0064 &&
+    groups[1] === 0xff9b &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    groups[4] === 0 &&
+    groups[5] === 0
+  ) {
+    return ((groups[6] & 0xffff) << 16) | (groups[7] & 0xffff);
+  }
+  return null;
+}
+
 function isBlockedIpv6(ip: string): boolean {
-  const normalized = ip.toLowerCase();
+  const groups = parseIpv6Groups(ip);
+  if (!groups) return true; // unparseable IPv6 — fail closed
 
-  // IPv4-mapped / NAT64-embedded IPv4 — check the embedded v4.
-  const mappedMatch = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mappedMatch) return isBlockedIpv4(mappedMatch[1]);
-  const nat64Match = normalized.match(/^64:ff9b::(\d+\.\d+\.\d+\.\d+)$/);
-  if (nat64Match) return isBlockedIpv4(nat64Match[1]);
+  const ipv4 = embeddedIpv4(groups);
+  if (ipv4 !== null) return ipv4 === 0 || isBlockedIpv4Int(ipv4);
 
-  if (normalized === "::" || normalized === "::1") return true; // unspecified / loopback
-  if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true; // fc00::/7 ULA
-  if (normalized.startsWith("fe8") || normalized.startsWith("fe9") || normalized.startsWith("fea") || normalized.startsWith("feb")) return true; // fe80::/10 link-local
-  if (normalized.startsWith("ff")) return true; // ff00::/8 multicast
-  if (normalized.startsWith("2001:db8")) return true; // documentation range
+  const allZeroExceptLast = groups.slice(0, 7).every((group) => group === 0);
+  if (allZeroExceptLast && (groups[7] === 0 || groups[7] === 1)) return true; // :: / ::1
+
+  const first = groups[0];
+  if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+  if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((first & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  if (first === 0x2001 && groups[1] === 0x0db8) return true; // documentation range
+
+  // IPv4-translated / other special prefixes that embed IPv4 are covered by
+  // embeddedIpv4 above; block remaining local-use NAT64 prefix.
+  if (first === 0x0064 && groups[1] === 0xff9b && groups[2] === 0x0001) return true;
+
   return false;
 }
 
@@ -104,7 +212,7 @@ function isBlockedHostname(hostname: string): boolean {
  */
 export async function assertSafeTargetUrl(
   rawUrl: string
-): Promise<{ ok: boolean; reason?: string }> {
+): Promise<SafeTargetUrlResult> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -116,7 +224,7 @@ export async function assertSafeTargetUrl(
     return { ok: false, reason: "only https:// URLs are allowed for upstream targets" };
   }
 
-  const hostname = parsed.hostname;
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, "");
   if (isBlockedHostname(hostname)) {
     return { ok: false, reason: `hostname ${hostname} is blocked (internal/local target)` };
   }
@@ -125,23 +233,42 @@ export async function assertSafeTargetUrl(
     if (isBlockedIp(hostname)) {
       return { ok: false, reason: `IP literal ${hostname} is in a blocked range` };
     }
-    return { ok: true };
+    return { ok: true, addresses: [{ address: hostname, family: isIP(hostname) as 4 | 6 }] };
   }
 
   // DNS rebinding guard: resolve every address; ANY blocked record rejects.
   try {
-    const addresses = await Promise.race([
-      lookup(hostname, { all: true, verbatim: true }),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("dns timeout")), 5000)),
-    ]);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let addresses: Array<{ address: string; family: number }>;
+    try {
+      addresses = await Promise.race([
+        lookup(hostname, { all: true, verbatim: true }),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => reject(new Error("dns timeout")), 5000);
+        }),
+      ]);
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+
+    if (addresses.length === 0) {
+      return { ok: false, reason: `DNS lookup returned no addresses for ${hostname}` };
+    }
+
     for (const { address } of addresses) {
       if (isBlockedIp(address)) {
         return { ok: false, reason: `hostname ${hostname} resolves to blocked address ${address}` };
       }
     }
+
+    return {
+      ok: true,
+      addresses: addresses.map(({ address, family }) => ({
+        address,
+        family: family as 4 | 6,
+      })),
+    };
   } catch (err: any) {
     return { ok: false, reason: `DNS lookup failed for ${hostname}: ${err?.message ?? "unknown"}` };
   }
-
-  return { ok: true };
 }

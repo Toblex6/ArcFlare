@@ -11,6 +11,13 @@
 
 import './lib/require-loopback-test-db.mjs';
 import { assertSafeTargetUrl } from '../src/lib/security/ssrfGuard';
+import {
+  assertSupportedUpstreamContentEncoding,
+  buildPinnedHttpsRequestOptions,
+  decompressUpstreamBody,
+  MAX_UPSTREAM_DECOMPRESSED_BYTES,
+} from '../src/lib/security/pinnedHttpsRequest';
+import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
@@ -64,8 +71,62 @@ async function unitTests() {
   ];
   for (const [url, expectOk, label] of cases) {
     const res = await assertSafeTargetUrl(url);
-    ok(label, res.ok === expectOk, `got ok=${res.ok} reason=${res.reason}`);
+    ok(label, res.ok === expectOk, `got ok=${res.ok} reason=${'reason' in res ? res.reason : 'allowed'}`);
+    if (expectOk) {
+      ok(`${label} returns validated addresses`, res.ok && res.addresses.length > 0);
+    }
   }
+
+  console.log('[unit] content-encoding pre-validation');
+
+  console.log('[unit] pinned HTTPS request and response decoding');
+  const pinned = buildPinnedHttpsRequestOptions(
+    'https://api.example.com:8443/v1/items?q=1#ignored',
+    { address: '1.1.1.1', family: 4 },
+    'POST',
+    { 'content-type': 'application/json' }
+  );
+  ok('connects to the validated address', pinned.hostname === '1.1.1.1');
+  ok('retains the URL hostname for TLS and Host',
+    pinned.servername === 'api.example.com' && pinned.headers.host === 'api.example.com:8443');
+  ok('preserves URL port, path, query, and method',
+    pinned.port === 8443 && pinned.path === '/v1/items?q=1' && pinned.method === 'POST');
+
+  const plain = Buffer.from('{"ok":true}');
+  const compressedCases: Array<[string, Buffer]> = [
+    ['gzip', gzipSync(plain)],
+    ['deflate', deflateSync(plain)],
+    ['br', brotliCompressSync(plain)],
+  ];
+  for (const [encoding, compressed] of compressedCases) {
+    const decoded = await decompressUpstreamBody(compressed, encoding);
+    ok(`decodes ${encoding} response`, decoded.decompressed && decoded.body.equals(plain));
+  }
+  const stacked = await decompressUpstreamBody(
+    brotliCompressSync(gzipSync(plain)),
+    'gzip, br'
+  );
+  ok('decodes stacked content encodings in reverse order',
+    stacked.decompressed && stacked.body.equals(plain));
+  const identity = await decompressUpstreamBody(plain, 'identity');
+  ok('leaves identity response unchanged', !identity.decompressed && identity.body.equals(plain));
+
+  let unsupportedRejected = false;
+  try {
+    assertSupportedUpstreamContentEncoding('gzip, zstd');
+  } catch {
+    unsupportedRejected = true;
+  }
+  ok('rejects unsupported content-encoding before decoding', unsupportedRejected);
+
+  const bomb = Buffer.alloc(MAX_UPSTREAM_DECOMPRESSED_BYTES + 1024, 0x61);
+  let oversizeRejected = false;
+  try {
+    await decompressUpstreamBody(gzipSync(bomb), 'gzip');
+  } catch {
+    oversizeRejected = true;
+  }
+  ok('rejects decompressed bodies over the size cap', oversizeRejected);
 }
 
 async function liveTests() {
