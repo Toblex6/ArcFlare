@@ -28,6 +28,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveMerchant } from '@/lib/middleware/withMerchantAuth';
 import { resolveConsumerSession } from '@/lib/middleware/withConsumerAuth';
 import { getUsdcBalance } from '@/lib/wallet/usdcBalance';
+import { checkRateLimit } from '@/lib/ratelimit';
 
 // The payroll chat is reachable from BOTH sides of the product:
 //   - merchants (dashboard cookie or x-api-key) — full payroll
@@ -190,6 +191,8 @@ function sanitizeAddArgs(args: ContractorInput): { ok: true; intent: any } | { o
 // fallback path render it). Same lookup as Telegram /balance. Consumers may
 // omit ?vaultAddress — their session wallet IS the vault.
 export async function GET(req: NextRequest) {
+  const { allowed, response: limitResponse } = await checkRateLimit(req, 'default');
+  if (!allowed) return limitResponse!;
   const caller = await resolveCaller(req, req.nextUrl.searchParams.get('account'));
   if (!caller) {
     return NextResponse.json({ success: false, error: 'Authentication required.' }, { status: 401 });
@@ -271,6 +274,8 @@ async function executeTool(
 // On Groq outage/misconfiguration this returns 5xx and the client falls back
 // to the regex parser instead of showing an error.
 export async function POST(req: NextRequest) {
+  const { allowed, response: limitResponse } = await checkRateLimit(req, 'default');
+  if (!allowed) return limitResponse!;
   const body = await req.json().catch(() => ({}));
   const caller = await resolveCaller(req, body.account);
   if (!caller) {

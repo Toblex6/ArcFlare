@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as crypto from 'node:crypto';
 import { loadTypescript } from './fixtures/load-typescript.mjs';
 
 const helpers = loadTypescript('src/lib/auth/merchantEmail.ts', {});
+const verificationCodes = loadTypescript('src/lib/auth/verificationCodes.ts', { 'node:crypto': crypto });
 test('normalizes new merchant emails and rejects invalid input', () => {
   assert.equal(helpers.normalizeMerchantEmail('  Mixed.Name@Example.Test '), 'mixed.name@example.test');
   for (const input of [null, {}, '', 'bad', 'a@b', 'a b@example.test']) assert.equal(helpers.normalizeMerchantEmail(input), null);
@@ -24,9 +26,11 @@ test('signup persists lowercase email and finds legacy rows without creating dup
       '@/src/lib/prisma': { prisma: { merchant } }, '@/src/lib/ratelimit': { checkRateLimit: async () => ({ allowed: true }) },
       '@/src/lib/email': { generateVerificationCode: () => 'synthetic', sendVerificationEmail: async () => {} },
       bcryptjs: { default: { hash: async () => 'synthetic' } }, viem: {}, '@/lib/auth/merchantEmail': helpers,
+      '@/lib/auth/verificationCodes': verificationCodes,
     }, { console: { error: () => {} } });
     const result = await POST({ json: async () => ({ email: 'Mixed.Name@Example.Test', businessName: 'Example', password: 'synthetic-password' }) });
-    assert.equal(result.status, legacy ? 409 : 200); assert.equal(created, legacy ? 0 : 1);
+    assert.equal(result.status, 200); assert.equal(result.body.success, true); assert.equal(created, legacy ? 0 : 1);
+    assert.ok(!('error' in result.body), 'verified-email response must not disclose existence');
     if (!legacy) assert.equal(saved.email, 'mixed.name@example.test');
   }
 });

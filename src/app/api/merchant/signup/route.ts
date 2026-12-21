@@ -6,6 +6,7 @@ import { generateVerificationCode, sendVerificationEmail } from '@/src/lib/email
 import bcrypt from 'bcryptjs';
 import { isAddress } from 'viem';
 import { findMerchantByEmail, normalizeMerchantEmail } from '@/lib/auth/merchantEmail';
+import { hashVerificationCode } from '@/lib/auth/verificationCodes';
 
 const CODE_TTL_MINUTES = 10;
 
@@ -44,20 +45,24 @@ export async function POST(req: NextRequest) {
     const existing = await findMerchantByEmail((prisma as any).merchant, email);
 
     if (existing && existing.verified) {
-      return NextResponse.json(
-        { success: false, error: 'An account with this email already exists.' },
-        { status: 409 }
-      );
+      // Anti-enumeration: a verified email gets the same generic success as a
+      // new or unverified one, but no code is generated or sent.
+      return NextResponse.json({
+        success: true,
+        message: 'If this email is eligible, a verification code has been sent. Check your email.',
+        email,
+      });
     }
 
     const passwordHash = await bcrypt.hash(password, 12);
     const verificationCode = generateVerificationCode();
     const verificationCodeExpiresAt = new Date(Date.now() + CODE_TTL_MINUTES * 60 * 1000);
+    const verificationCodeHash = hashVerificationCode(verificationCode);
 
     const merchant = existing
       ? await (prisma as any).merchant.update({
         where: { id: existing.id },
-        data: { email, businessName, passwordHash, verificationCode, verificationCodeExpiresAt, ...walletFields },
+        data: { email, businessName, passwordHash, verificationCode: verificationCodeHash, verificationCodeExpiresAt, ...walletFields },
       })
       : await (prisma as any).merchant.create({
         data: {
@@ -66,7 +71,7 @@ export async function POST(req: NextRequest) {
           passwordHash,
           verified: false,
           apiKey: null,
-          verificationCode,
+          verificationCode: verificationCodeHash,
           verificationCodeExpiresAt,
           ...walletFields,
         },

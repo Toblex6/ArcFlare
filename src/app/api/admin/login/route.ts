@@ -1,7 +1,7 @@
 // src/app/api/admin/login/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { issueAdminToken } from '@/src/lib/middleware/withAdminAuth';
-import { checkRateLimit } from '@/src/lib/ratelimit';
+import { checkRateLimit, checkMerchantLoginLimit } from '@/src/lib/ratelimit';
 import { timingSafeEqual, createHash } from 'crypto';
 
 export async function POST(req: NextRequest) {
@@ -11,6 +11,17 @@ export async function POST(req: NextRequest) {
         if (!allowed) return limitResponse;
 
         const { email, password } = await req.json().catch(() => ({}));
+
+        // Per-account lockout in addition to the per-IP keys-tier limit: an
+        // attacker rotating source addresses still gets only 5 attempts per
+        // admin account per 15-minute window.
+        const adminAccount = String(email ?? '').trim().toLowerCase() || 'missing';
+        if (!(await checkMerchantLoginLimit(req, 'admin', adminAccount))) {
+            return NextResponse.json(
+                { success: false, error: 'Too many login attempts. Try again later.' },
+                { status: 429 }
+            );
+        }
 
         const adminEmail = process.env.ADMIN_EMAIL;
         const adminPassword = process.env.ADMIN_PASSWORD;

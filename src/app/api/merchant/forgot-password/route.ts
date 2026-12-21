@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { generateVerificationCode, sendPasswordResetEmail } from '@/lib/email';
 import { checkRateLimit } from '@/lib/ratelimit';
 import { findMerchantByEmail, normalizeMerchantEmail } from '@/lib/auth/merchantEmail';
+import { hashVerificationCode } from '@/lib/auth/verificationCodes';
 
 const CODE_TTL_MINUTES = 15;
 
@@ -27,7 +28,7 @@ export async function POST(req: NextRequest) {
 
       await (prisma as any).merchant.update({
         where: { id: merchant.id },
-        data: { resetCode, resetCodeExpiresAt, resetCodeAttempts: 0 },
+        data: { resetCode: hashVerificationCode(resetCode), resetCodeExpiresAt, resetCodeAttempts: 0 },
       });
 
       await sendPasswordResetEmail(email, merchant.businessName, resetCode).catch(() => {

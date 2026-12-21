@@ -1,9 +1,11 @@
 // src/app/api/merchant/verify/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/src/lib/prisma';
-import { checkRateLimit } from '@/src/lib/ratelimit';
+import { checkRateLimit, checkMerchantLoginLimit } from '@/src/lib/ratelimit';
 import { randomBytes } from 'crypto';
 import { createAccountWallet } from '@/src/lib/circle/client';
+import { findMerchantByEmail, normalizeMerchantEmail } from '@/lib/auth/merchantEmail';
+import { verifyVerificationCode } from '@/lib/auth/verificationCodes';
 
 function generateApiKey(): string {
   return `arc_live_${randomBytes(24).toString('hex')}`;
@@ -15,7 +17,8 @@ export async function POST(req: NextRequest) {
     if (!allowed) return limitResponse;
 
     const body = await req.json().catch(() => ({}));
-    const { email, code } = body;
+    const email = normalizeMerchantEmail(body.email);
+    const code = body.code == null ? '' : String(body.code).trim();
 
     if (!email || !code) {
       return NextResponse.json(
@@ -24,25 +27,38 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const merchant = await (prisma as any).merchant.findUnique({ where: { email } });
-
-    if (!merchant) {
-      return NextResponse.json({ success: false, error: 'No account found for this email.' }, { status: 404 });
-    }
-
-    if (merchant.verified) {
-      return NextResponse.json({ success: false, error: 'This account is already verified.' }, { status: 409 });
-    }
-
-    if (!merchant.verificationCode || merchant.verificationCode !== code) {
-      return NextResponse.json({ success: false, error: 'Invalid verification code.' }, { status: 400 });
-    }
-
-    if (!merchant.verificationCodeExpiresAt || merchant.verificationCodeExpiresAt < new Date()) {
+    // Per-IP and per-account verification caps: the 6-digit code is short-lived
+    // and can only be tried 5 times per account per window.
+    if (
+      !await checkMerchantLoginLimit(req, 'verification') ||
+      !await checkMerchantLoginLimit(req, 'verification', email)
+    ) {
       return NextResponse.json(
-        { success: false, error: 'Verification code has expired. Please sign up again to get a new one.' },
-        { status: 400 }
+        { success: false, error: 'Too many verification attempts. Try again later.' },
+        { status: 429 }
       );
+    }
+
+    const invalidResponse = () => NextResponse.json(
+      { success: false, error: 'Invalid or expired verification code.' },
+      { status: 400 }
+    );
+
+    const merchant = await findMerchantByEmail((prisma as any).merchant, email);
+    // Same response for unknown email, already verified account, wrong code,
+    // and expired code — no account-existence or verification-state oracle.
+    if (!merchant || merchant.verified) {
+      verifyVerificationCode(code, null);
+      return invalidResponse();
+    }
+
+    const codeMatches = verifyVerificationCode(code, merchant.verificationCode);
+    const codeUnexpired = Boolean(
+      merchant.verificationCodeExpiresAt &&
+      new Date(merchant.verificationCodeExpiresAt).getTime() > Date.now()
+    );
+    if (!codeMatches || !codeUnexpired) {
+      return invalidResponse();
     }
 
     const apiKey = generateApiKey();
@@ -64,7 +80,7 @@ export async function POST(req: NextRequest) {
     }
 
     const updated = await (prisma as any).merchant.update({
-      where: { email },
+      where: { id: merchant.id },
       data: {
         verified: true,
         apiKey,

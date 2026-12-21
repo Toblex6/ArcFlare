@@ -9,7 +9,7 @@ import { loadTypescript } from './fixtures/load-typescript.mjs';
 
 const file = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 function setup(options = {}) {
-  const logs = [], sent = [], limits = [], migrations = [];
+  const logs = [], sent = [], resetCodes = [], limits = [], migrations = [];
   const password = crypto.randomBytes(24).toString('hex');
   const key = crypto.randomBytes(32);
   const merchant = { id: 'merchant-a', email: 'owner@example.test', businessName: 'Example',
@@ -18,6 +18,7 @@ function setup(options = {}) {
   const matches = (row, where) => Object.entries(where).every(([k, v]) => {
     if (v && typeof v === 'object') {
       if ('gt' in v) return +row[k] > +v.gt;
+      if ('gte' in v) return +row[k] >= +v.gte;
       if ('lt' in v) return row[k] < v.lt;
     }
     return row[k] === v;
@@ -40,14 +41,15 @@ function setup(options = {}) {
     '@/lib/prisma': { prisma: { consumerEmailOtp: otpDb, merchant: {
       findUnique: async ({ where }) => matches(merchant, where) ? { ...merchant } : null,
       findMany: async ({ where }) => merchant.email.toLowerCase() === where.email.equals.toLowerCase() ? [{ ...merchant }] : [],
-      update: async ({ data }) => { for (const [k, v] of Object.entries(data)) merchant[k] = v?.increment ? (merchant[k] ?? 0) + v.increment : v; return { ...merchant }; },
+      update: async ({ where, data }) => { if (!matches(merchant, where)) throw new Error('Missing row'); for (const [k, v] of Object.entries(data)) merchant[k] = v?.increment ? (merchant[k] ?? 0) + v.increment : v; return { ...merchant }; },
+      updateMany: async ({ where, data }) => { if (!matches(merchant, where)) return { count: 0 }; for (const [k, v] of Object.entries(data)) merchant[k] = v?.increment ? (merchant[k] ?? 0) + v.increment : v; return { count: 1 }; },
     } } },
     '@/lib/auth/secrets': { requireJwtSecret: () => { if (options.missingSecret) throw new Error('Missing signing config'); return key; }, tryJwtSecret: () => key },
     '@/lib/ratelimit': { checkRateLimit: async () => ({ allowed: true }), checkMerchantLoginLimit: async (_req, scope, account) => { limits.push({ scope, account }); return !deny || !deny(scope, account); } },
     bcryptjs: { default: { compare: async (candidate) => candidate === password, hash: async () => 'synthetic-new-hash' } },
     '@/lib/merchant/walletMigration': { ensureMerchantMainnetWallet: async () => { migrations.push(true); return { migrated: false }; } },
     '@/lib/wallets/upgradeGuards': { WALLET_UPGRADED_MESSAGE: 'Upgraded' },
-    '@/lib/email': { generateVerificationCode: () => String(crypto.randomInt(100000, 1000000)), sendPasswordResetEmail: async () => {},
+    '@/lib/email': { generateVerificationCode: () => String(crypto.randomInt(100000, 1000000)), sendPasswordResetEmail: async (_email, _businessName, code) => { resetCodes.push(code); },
       sendConsumerOtpEmail: async (email, code, purpose) => { if (failSend) throw new Error(code); sent.push({ email, code, purpose }); } },
   };
   const compile = (path) => loadTypescript(path, { ...stubs, ...Object.fromEntries(Object.entries(stubs).map(([k, v]) => [k.replace('@/', '@/src/'), v])) }, {
@@ -55,6 +57,7 @@ function setup(options = {}) {
   });
   const otp = compile('src/lib/auth/consumerOtp.ts'); stubs['@/lib/auth/consumerOtp'] = otp;
   stubs['@/lib/auth/merchantEmail'] = compile('src/lib/auth/merchantEmail.ts');
+  stubs['@/lib/auth/verificationCodes'] = loadTypescript('src/lib/auth/verificationCodes.ts', { 'node:crypto': crypto });
   const proofs = loadTypescript('src/lib/auth/merchantLoginCode.ts', stubs, { process: { env: { NODE_ENV: 'production', NEXT_PUBLIC_BASE_URL: 'https://example.test' } } }); stubs['@/lib/auth/merchantLoginCode'] = proofs;
   const { POST } = compile('src/app/api/merchant/login/route.ts');
   const { resolveMerchant } = compile('src/lib/middleware/withMerchantAuth.ts');
@@ -66,7 +69,7 @@ function setup(options = {}) {
   const login = (cookies) => post({ email: merchant.email, password }, cookies);
   const challengeCookies = (response) => ({ [proofs.MERCHANT_CHALLENGE_COOKIE]: response.cookies.values.get(proofs.MERCHANT_CHALLENGE_COOKIE)?.value });
   const verify = (response, code = sent.at(-1)?.code, rememberDevice = true) => post({ action: 'verify', code, rememberDevice }, challengeCookies(response));
-  return { POST, merchant, logs, sent, limits, migrations, otp, proofs, request, post, login, challengeCookies, verify, resolveMerchant, forgot, reset,
+  return { POST, merchant, logs, sent, resetCodes, limits, migrations, otp, proofs, request, post, login, challengeCookies, verify, resolveMerchant, forgot, reset,
     expiredDevice: () => new jose.SignJWT({ sessionVersion: merchant.sessionVersion }).setProtectedHeader({ alg: 'HS256' }).setSubject(merchant.id).setAudience('merchant-login-device').setIssuedAt().setExpirationTime(1).sign(key),
     rows: () => rows, failSend: () => { failSend = true; }, failDb: () => { failDb = true; }, setDeny: (v) => { deny = v; },
     privateValues: () => [password, ...sent.map((v) => v.code)],
@@ -81,7 +84,7 @@ test('mixed-case legacy email supports lowercase login, forgot and reset without
   const forgot = await s.forgot.POST(s.request({ email: 'legacy.owner@EXAMPLE.test' }));
   assert.equal(forgot.status, 200);
   // Controlled in-memory issuance; never outbound email or live credentials.
-  const reset = await s.reset.POST(s.request({ email: 'LEGACY.OWNER@example.test', code: s.merchant.resetCode, newPassword: 'synthetic-new-password' }));
+  const reset = await s.reset.POST(s.request({ email: 'LEGACY.OWNER@example.test', code: s.resetCodes.at(-1), newPassword: 'synthetic-new-password' }));
   assert.equal(reset.status, 200); assert.equal(s.merchant.email, 'Legacy.Owner@Example.Test');
 });
 
@@ -195,7 +198,7 @@ test('existing merchant sessions continue working; forgot/reset preserves sessio
   const count = s.sent.length;
   assert.equal((await s.forgot.POST(s.request({ email: s.merchant.email }))).status, 200);
   assert.equal(s.sent.length, count); // Reset flow does not issue a login OTP.
-  const response = await s.reset.POST(s.request({ email: s.merchant.email, code: s.merchant.resetCode, newPassword: 'synthetic-replacement' }));
+  const response = await s.reset.POST(s.request({ email: s.merchant.email, code: s.resetCodes.at(-1), newPassword: 'synthetic-replacement' }));
   assert.equal(response.status, 200); assert.equal(s.merchant.sessionVersion, 4);
   assert.equal(await s.resolveMerchant(s.request({}, cookies)), null);
   assert.equal(s.merchant.resetCode, null);
