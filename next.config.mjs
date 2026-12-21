@@ -12,6 +12,8 @@ const nextConfig = {
   // CONFIG_FILES order is js > mjs > ts, so this .mjs is authoritative).
   // Prisma must stay external to the server bundle, not bundled raw.
   serverExternalPackages: ['@prisma/client'],
+  // Do not advertise the framework via X-Powered-By.
+  poweredByHeader: false,
   typescript: {
     // tsc --noEmit is now clean repo-wide (was 113 errors when this flag
     // was added) — keep the gate ON so type regressions fail the build.
@@ -34,6 +36,10 @@ const nextConfig = {
         source: '/:path*',
         headers: [
           { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=()' },
+          { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
         ],
       },
       // Embed checkout route is meant to be framed on arbitrary merchant

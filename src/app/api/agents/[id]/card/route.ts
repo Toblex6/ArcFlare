@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolveAgentRouteRef } from "@/lib/agents/resolveAgentRef";
 import { getNetworkConfig } from "@/lib/config/network";
+import { isTestFixtureAgent } from "@/lib/agents/publicAgentVisibility";
 
 // Network-cutover: the ERC-8183 escrow contract address resolves from the
 // authoritative network config (getNetworkConfig().erc8183Address): the
@@ -38,7 +39,6 @@ function buildAgentCard(agent: any, baseUrl: string) {
     status: agent.status,
     lastActiveAt: agent.lastActiveAt,
     createdAt: agent.createdAt,
-    merchantId: agent.merchantId,
     supportedChains: [getNetworkConfig().circleBlockchain],
     supportedTokens: ["USDC", "EURC"],
     hiring: { hireEndpoint: `/api/agents/${agent.id}/hire`, createJobEndpoint: `/api/agents/${agent.id}/hire`, escrowContract: resolveEscrowContract(), jobTypes: ["escrow"] },
@@ -57,6 +57,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!agent) return NextResponse.json({ error: `agent ${id} not found` }, { status: 404 });
   const agentId = agent.id;
   if (agent.status !== "ACTIVE_AGENT_PROVISIONED") return NextResponse.json({ error: "Agent not available for discovery" }, { status: 404 });
+  if (isTestFixtureAgent(agent)) return NextResponse.json({ error: "Agent not available for discovery" }, { status: 404 });
   const baseUrl = process.env.NEXT_PUBLIC_API_BASE || req.nextUrl.origin;
   const card: any = buildAgentCard(agent, baseUrl);
   // Build 4: attach public trust/trackRecord (best-effort, never blocks card)

@@ -427,18 +427,17 @@ export default function JobsPage() {
   const loadPostings = async () => {
     setPostingsLoading(true);
     try {
+      // mine=1 asks the server to scope to the authenticated merchant (the
+      // public list strips merchantId/clientSCA/clientAgentId).
+      const suffix = merchantId ? '&mine=1' : '';
       const [open, sel, hired] = await Promise.all([
-        fetch('/api/procurement?status=OPEN'),
-        fetch('/api/procurement?status=SELECTED'),
-        fetch('/api/procurement?status=HIRED'),
+        fetch(`/api/procurement?status=OPEN${suffix}`),
+        fetch(`/api/procurement?status=SELECTED${suffix}`),
+        fetch(`/api/procurement?status=HIRED${suffix}`),
       ]);
       const data = await Promise.all([open, sel, hired].map((r) => r.json()));
       const all: any[] = data.flatMap((d) => (d.success ? d.postings || [] : []));
-      setMyPostings(
-        merchantId
-          ? all.filter((p) => String(p.merchantId) === String(merchantId))
-          : all
-      );
+      setMyPostings(all);
     } catch (e: any) {
       setPostError(e.message);
     } finally {

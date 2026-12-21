@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getNetworkConfig } from "@/lib/config/network";
 import { resolveMerchant } from "@/lib/middleware/withMerchantAuth";
+import { isTestFixtureAgent } from "@/lib/agents/publicAgentVisibility";
 
 export async function GET(request: NextRequest) {
   try {
@@ -89,7 +90,8 @@ export async function GET(request: NextRequest) {
     // Query agents — fetch a window larger than limit to allow in-memory JSON filtering
     // We fetch limit + offset + buffer, then filter, then paginate in-memory for JSON fields.
     // For pure scalar filters (reputation/status/search) the DB already pruned, so this is cheap.
-    const fetchTake = limit + offset + 50;
+    // Extra headroom keeps seeded fixtures from crowding out real agents.
+    const fetchTake = Math.min(Math.max(limit + offset + 50, 200), 1000);
     const agents = await (prisma as any).agentRegistry.findMany({
       where,
       orderBy,
@@ -114,8 +116,8 @@ export async function GET(request: NextRequest) {
       },
     });
 
-    // In-memory JSON filtering for skills/category/price (avoids Prisma Json path dialect issues)
-    let filtered = agents;
+    // Exclude test/E2E fixtures written directly into the DB (never listed publicly).
+    let filtered = agents.filter((a: any) => !isTestFixtureAgent(a));
     if (skill) {
       const needle = skill.toLowerCase();
       filtered = filtered.filter((a: any) => {

@@ -46,11 +46,11 @@ async function main(): Promise<void> {
   const scaAddress = `0x${suffix.padStart(8, "0")}${Math.random().toString(16).slice(2).padEnd(32, "0").slice(0, 32)}`;
   const agent: any = await (prisma as any).agentRegistry.create({
     data: {
-      name: `BigintProbe-${suffix}`,
+      name: `SerializationProbe-${suffix}`,
       tokenId: `${Date.now()}${Math.floor(Math.random() * 100000)}`,
       scaAddress,
-      circleWalletId: null,
-      ownerNode: "test",
+      ownerNode: "0x1111111111111111111111111111111111111111",
+      circleWalletId: `probe-wallet-${suffix}`,
       status: "ACTIVE_AGENT_PROVISIONED",
       description: "bigint serialization probe",
       skills: [],
