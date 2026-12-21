@@ -17,7 +17,7 @@ const plainText = (html: string) => html.replace(/<[^>]*>/g, ' ')
 
 const termsSections = [
   ['1. Acceptance.', 'By using FlareHQ ("the Service") you agree to these Terms. If you do not agree, do not use the Service.'],
-  ['2. Service.', "FlareHQ is a non-custodial stablecoin payment service built on Arc. It lets merchants create checkout links and invoices, accept USDC payments (including cross-chain payments via Circle's CCTP), and use escrow, jobs, streams and related tools."],
+  ['2. Service.', "FlareHQ is a non-custodial stablecoin payment service built on Arc. It lets merchants create checkout links and invoices, accept USDC payments (including cross-chain payments via Circle's CCTP), and use escrow, FlareHQ Jobs and related tools."],
   ['3. Operator.', 'FlareHQ is operated by Temitope Oyalade, trading as FlareHQ, Nigeria.'],
   ['4. Eligibility.', 'You must be at least 18 and legally allowed to use digital asset services where you live. You are responsible for following the laws that apply to you.'],
   ['5. Self-custody.', 'FlareHQ does not hold your funds. You are responsible for your wallet, your credentials, and every transaction you approve, including sending to a wrong address.'],
@@ -84,8 +84,10 @@ for (const { title, component, sections } of [
 test('home footer and sitemap retain links to both legal pages', () => {
   const footer = read('src/components/home/ClosingCTA.tsx');
   const sitemap = read('src/app/sitemap.ts');
-  assert.ok(footer.includes('href="/terms"'));
-  assert.ok(footer.includes('href="/privacy"'));
+  // Footer links live in the FOOTER_LINKS array and are rendered through <Link>.
+  assert.ok(footer.includes("href: '/terms'"));
+  assert.ok(footer.includes("href: '/privacy'"));
+  assert.ok(footer.includes('FOOTER_LINKS.map'));
   assert.ok(sitemap.includes("'/terms'"));
   assert.ok(sitemap.includes("'/privacy'"));
 });

@@ -2,8 +2,9 @@
 // GET /api/procurement — list open postings
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { withApiKeyOrAnySession } from "@/lib/middleware/withMerchantAuth";
+import { withApiKeyOrAnySession, resolveMerchant } from "@/lib/middleware/withMerchantAuth";
 import { verifyCallerControlsAddress } from "@/lib/wallet/verifyCallerControlsAddress";
+import { isTestFixtureAgent } from "@/lib/agents/publicAgentVisibility";
 
 // ProcurementPosting.resultingJobId is BigInt? — the only BigInt column on this
 // model (budgetMax/Min are strings, seq/ids are Int). NextResponse.json uses
@@ -71,17 +72,52 @@ async function getHandler(req: NextRequest) {
   const status = searchParams.get("status") || "OPEN";
   const skill = searchParams.get("skill");
   const limit = Math.min(Number(searchParams.get("limit") || "20"), 100);
+  const mine = searchParams.get("mine") === "1";
+
   const where: any = {};
   if (status) where.status = status;
   if (skill) where.skill = { equals: skill, mode: "insensitive" };
+
+  // ?mine=1: owner-scoped listing for the authenticated merchant. Never trust
+  // a caller-supplied merchant id; the scope comes from the session.
+  if (mine) {
+    const merchant = await resolveMerchant(req).catch(() => null);
+    if (!merchant?.id) {
+      return NextResponse.json({ success: false, error: "authentication required for mine=1" }, { status: 401 });
+    }
+    where.merchantId = merchant.id;
+  }
+
   const postings = await (prisma as any).procurementPosting.findMany({
     where,
     orderBy: { createdAt: "desc" },
-    take: limit,
-    include: { applications: false },
+    // Over-fetch slightly so filtered test fixtures don't starve the page.
+    take: mine ? limit : Math.min(Math.max(limit * 3, limit + 50), 500),
+    include: {
+      clientAgent: { select: { ownerNode: true, name: true, circleWalletId: true, merchantId: true } },
+    },
   });
-  const postingsJson = postings.map((p: any) => serializePosting(p));
-  return NextResponse.json({ success: true, postings: postingsJson });
+
+  if (mine) {
+    return NextResponse.json({
+      success: true,
+      postings: postings.slice(0, limit).map((p: any) => {
+        const { clientAgent: _clientAgent, ...rest } = p;
+        return serializePosting(rest);
+      }),
+    });
+  }
+
+  // Public listing: hide postings created by test-fixture agents and strip
+  // private tenant/internal fields (merchantId, clientSCA, clientAgentId).
+  const visible = postings
+    .filter((p: any) => !isTestFixtureAgent(p.clientAgent))
+    .slice(0, limit)
+    .map((p: any) => {
+      const { clientAgent: _clientAgent, merchantId: _merchantId, clientSCA: _clientSCA, clientAgentId: _clientAgentId, ...rest } = p;
+      return serializePosting(rest);
+    });
+  return NextResponse.json({ success: true, postings: visible });
 }
 
 export async function POST(req: NextRequest) {
