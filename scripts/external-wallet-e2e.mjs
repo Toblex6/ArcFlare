@@ -542,7 +542,11 @@ try {
   await test("payroll: broadcasting a DIFFERENT amount/destination is rejected", async () => {
     const payRes = await fetch(`${BASE}/api/payroll/run`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-api-key": merchantA.apiKey },
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": merchantA.apiKey,
+        "Idempotency-Key": `external-e2e-tamper-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      },
       body: JSON.stringify({ recipients: [{ recipientSCA: BENEFICIARY, amount: "0.1", label: "tamper-1" }] }),
     });
     const payData = await payRes.json();
@@ -567,7 +571,11 @@ try {
   await test("run a 2-recipient payroll batch (AWAITING_SIGNATURES)", async () => {
     const res = await fetch(`${BASE}/api/payroll/run`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-api-key": merchantA.apiKey },
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": merchantA.apiKey,
+        "Idempotency-Key": `external-e2e-batch-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      },
       body: JSON.stringify({ recipients: [{ recipientSCA: BENEFICIARY, amount: "0.1", label: "EMP-1" }, { recipientSCA: DEPOSITOR, amount: "0.2", label: "EMP-2" }] }),
     });
     const data = await res.json();

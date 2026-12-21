@@ -1,5 +1,6 @@
 // src/app/api/cctp/transfer/route.ts
 import { NextRequest, NextResponse } from "next/server";
+import { createHash } from "node:crypto";
 import { getAddress } from "viem";
 import { startBridge, getCctpSources, getCctpDestinations } from "@/lib/cctp-v2";
 import { cctpUnavailableResponse } from "@/lib/bridge/cctpAvailability";
@@ -12,6 +13,14 @@ import {
   bridgeEnabled,
   signingModelForWallet,
 } from "@/src/lib/wallet/signingModel";
+
+// In-memory idempotency records for server-signed bridges. They share the
+// same process-local lifetime as startBridge's pendingTransfers map (the
+// server-signed path is single-instance only), and are scoped by the
+// authenticated consumer wallet so two users can never collide on a key.
+type BridgeIdempotencyRecord = { fingerprint: string; reference: string };
+const bridgeIdempotency = new Map<string, BridgeIdempotencyRecord>();
+const BRIDGE_IDEMPOTENCY_MAX = 5000;
 
 export async function POST(req: NextRequest) {
   try {
@@ -35,6 +44,17 @@ export async function POST(req: NextRequest) {
     if (!fromChain || !toChain || !amount || !recipient) {
       return NextResponse.json(
         { success: false, error: "Missing fields: fromChain, toChain, amount, recipient" },
+        { status: 400 }
+      );
+    }
+
+    // Mandatory Idempotency-Key: a retried bridge request with the same key
+    // (and identical parameters) replays the original bridge reference
+    // instead of starting a second on-chain transfer.
+    const rawIdempotencyKey = req.headers.get("idempotency-key")?.trim() ?? "";
+    if (!rawIdempotencyKey || rawIdempotencyKey.length > 120) {
+      return NextResponse.json(
+        { success: false, error: "Idempotency-Key header (1-120 chars) is required." },
         { status: 400 }
       );
     }
@@ -140,13 +160,55 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const senderAddress = getAddress(consumerWalletAddress) as `0x${string}`;
+    const recipientAddress = getAddress(recipient);
+    const idempotencyScope = createHash("sha256")
+      .update(`${senderAddress.toLowerCase()}:${rawIdempotencyKey}`)
+      .digest("hex");
+    const requestFingerprint = createHash("sha256")
+      .update(JSON.stringify({
+        fromChain,
+        toChain,
+        amount: amountStr,
+        recipient: recipientAddress.toLowerCase(),
+        sender: senderAddress.toLowerCase(),
+      }))
+      .digest("hex");
+
+    const prior = bridgeIdempotency.get(idempotencyScope);
+    if (prior) {
+      if (prior.fingerprint !== requestFingerprint) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "IDEMPOTENCY_KEY_CONFLICT",
+            error: "This Idempotency-Key was already used with different bridge parameters.",
+          },
+          { status: 409 }
+        );
+      }
+      return NextResponse.json({
+        success: true,
+        status: "pending",
+        reference: prior.reference,
+        replayed: true,
+        message: "Bridge already started — poll /api/cctp/transfer/status?reference=... to check progress.",
+      });
+    }
+
     const { reference } = startBridge({
       fromChain,
       toChain,
       amount: amountStr,
-      senderAddress: getAddress(consumerWalletAddress) as `0x${string}`,
-      recipientAddress: getAddress(recipient),
+      senderAddress,
+      recipientAddress,
     });
+
+    if (bridgeIdempotency.size >= BRIDGE_IDEMPOTENCY_MAX) {
+      const oldest = bridgeIdempotency.keys().next().value;
+      if (oldest) bridgeIdempotency.delete(oldest);
+    }
+    bridgeIdempotency.set(idempotencyScope, { fingerprint: requestFingerprint, reference });
 
     return NextResponse.json({
       success: true,

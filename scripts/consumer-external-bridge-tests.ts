@@ -46,9 +46,10 @@ const RUN = Date.now().toString(36);
 const XFF = (t: string) => `ext-bridge-${t}-${RUN}`;
 const wallets: string[] = [];
 const mkWallet = () => { const w = ethers.Wallet.createRandom().address; wallets.push(w); return w; };
-function mkReq(url: string, opts: { method?: string; token?: string; body?: unknown; xff: string }): NextRequest {
+function mkReq(url: string, opts: { method?: string; token?: string; body?: unknown; xff: string; idempotencyKey?: string }): NextRequest {
   const headers: Record<string, string> = { "content-type": "application/json", "x-forwarded-for": opts.xff };
   if (opts.token) headers.cookie = `consumer_token=${opts.token}`;
+  if (opts.idempotencyKey) headers["idempotency-key"] = opts.idempotencyKey;
   return new NextRequest(url, { method: opts.method ?? "GET", headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined } as any);
 }
 const json = async (res: any) => { try { return await res.json(); } catch { return {}; } };
@@ -86,7 +87,7 @@ async function main() {
 
     // EXTERNAL bridge + balance.
     const bExt = await json(await bridgePOST(mkReq("http://t/api/cctp/transfer", {
-      method: "POST", token: tExt,
+      method: "POST", token: tExt, idempotencyKey: XFF("bext-key"),
       body: { fromChain: "Base_Sepolia", toChain: "Arc_Testnet", amount: "1", recipient: wExt },
       xff: XFF("bext"),
     }) as any));
@@ -96,7 +97,7 @@ async function main() {
 
     // CIRCLE bridge network rule: non-Arc source refused explicitly.
     const bCircle = await bridgePOST(mkReq("http://t/api/cctp/transfer", {
-      method: "POST", token: tCircle,
+      method: "POST", token: tCircle, idempotencyKey: XFF("bcircle-key"),
       body: { fromChain: "Base_Sepolia", toChain: "Arc_Testnet", amount: "1", recipient: wCircle },
       xff: XFF("bcircle"),
     }) as any);
@@ -105,7 +106,7 @@ async function main() {
       bCircle.status === 400 && bCircleBody.code === "BRIDGE_SOURCE_UNSUPPORTED",
       `status=${bCircle.status} code=${bCircleBody.code}`);
     const bBadSource = await json(await bridgePOST(mkReq("http://t/api/cctp/transfer", {
-      method: "POST", token: tCircle,
+      method: "POST", token: tCircle, idempotencyKey: XFF("bbad-key"),
       body: { fromChain: "Nope_Chain", toChain: "Arc_Testnet", amount: "1", recipient: wCircle },
       xff: XFF("bbad"),
     }) as any));

@@ -49,12 +49,12 @@ export async function runPayrollChat(
   let pin: string | null = null;
   let prompted = false;
 
-  const post = async (url: string, body: object) => {
+  const post = async (url: string, body: object, extraHeaders: Record<string, string> = {}) => {
     const serialized = JSON.stringify(body);
     const attempt = async () => {
       const response = await deps.fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...(pin ? { "x-consumer-pin": pin } : {}) },
+        headers: { "Content-Type": "application/json", ...extraHeaders, ...(pin ? { "x-consumer-pin": pin } : {}) },
         body: serialized,
       });
       return { response, data: await response.json() };
@@ -82,10 +82,12 @@ export async function runPayrollChat(
 
   try {
     if (kind === "merchant") {
+      const idempotencyKey = globalThis.crypto?.randomUUID?.()
+        ?? `payroll-chat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const data = await post("/api/payroll/run", {
         recipients: contractors.map((c) => ({ recipientSCA: c.address, amount: c.amount, label: c.name })),
         description: "Payroll via chat",
-      });
+      }, { "Idempotency-Key": idempotencyKey });
       const results: PayrollChatReceipt[] = (Array.isArray(data.results) ? data.results : []).map((r: any) => ({
         label: r.label || (r.recipientSCA || "Recipient").slice(0, 10),
         amount: Number(r.amount) || 0,
