@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { checkRateLimit } from '@/lib/ratelimit';
 import { findMerchantByEmail, normalizeMerchantEmail } from '@/lib/auth/merchantEmail';
+import { verifyVerificationCode } from '@/lib/auth/verificationCodes';
 
 export async function POST(req: NextRequest) {
   try {
@@ -30,28 +31,43 @@ export async function POST(req: NextRequest) {
 
     // Same code/expiry/match check regardless of which part fails, so a
     // caller can't distinguish "wrong email" from "wrong code" by timing
-    // or response shape.
-    const valid =
-      merchant &&
-      merchant.resetCode &&
-      merchant.resetCode === code &&
-      merchant.resetCodeExpiresAt &&
-      merchant.resetCodeExpiresAt > new Date();
+    // or response shape. Hashes are compared in constant time.
+    const codeMatches = verifyVerificationCode(code, merchant?.resetCode);
+    const codeUnexpired = Boolean(
+      merchant?.resetCodeExpiresAt &&
+      new Date(merchant.resetCodeExpiresAt).getTime() > Date.now()
+    );
+    const attemptsRemaining = (merchant?.resetCodeAttempts ?? 0) < 5;
+    const valid = Boolean(merchant && merchant.resetCode && codeMatches && codeUnexpired && attemptsRemaining);
 
     if (!valid) {
-      // Brute-force counter (H9): burn the code after 5 failed attempts.
-      // Same response either way so a caller can't distinguish "wrong code"
-      // from "code nearly right".
-      if (merchant) {
-        const attempts = (merchant.resetCodeAttempts ?? 0) + 1;
-        const burnData: any = { resetCodeAttempts: attempts };
-        if (attempts >= 5) {
-          burnData.resetCode = null;
-          burnData.resetCodeExpiresAt = null;
+      // Brute-force counter (H9): atomically increment or burn the code after
+      // 5 failed attempts. Conditional updateMany prevents concurrent guesses
+      // from racing past the cap. Same response either way so a caller can't
+      // distinguish "wrong code" from "code nearly right".
+      if (merchant && merchant.resetCode) {
+        const inc = await (prisma as any).merchant.updateMany({
+          where: {
+            id: merchant.id,
+            resetCode: merchant.resetCode,
+            resetCodeAttempts: { lt: 4 },
+          },
+          data: { resetCodeAttempts: { increment: 1 } },
+        });
+        if (inc?.count === 0) {
+          await (prisma as any).merchant.updateMany({
+            where: {
+              id: merchant.id,
+              resetCode: merchant.resetCode,
+              resetCodeAttempts: { gte: 4 },
+            },
+            data: {
+              resetCodeAttempts: { increment: 1 },
+              resetCode: null,
+              resetCodeExpiresAt: null,
+            },
+          }).catch(() => {});
         }
-        await (prisma as any).merchant
-          .update({ where: { id: merchant.id }, data: burnData })
-          .catch(() => {});
       }
       return NextResponse.json(
         { success: false, error: 'Invalid or expired reset code.' },
@@ -64,8 +80,14 @@ export async function POST(req: NextRequest) {
     // M18: bumping sessionVersion invalidates every outstanding session
     // token (the middleware rejects tokens whose sessionVersion claim is
     // stale), so a stolen pre-reset cookie dies at the reset boundary.
-    await (prisma as any).merchant.update({
-      where: { id: merchant.id },
+    // Atomic conditional consume ensures a code can only succeed once.
+    const consumed = await (prisma as any).merchant.updateMany({
+      where: {
+        id: merchant.id,
+        resetCode: merchant.resetCode,
+        resetCodeExpiresAt: { gt: new Date() },
+        resetCodeAttempts: { lt: 5 },
+      },
       data: {
         passwordHash,
         resetCode: null,
@@ -74,6 +96,12 @@ export async function POST(req: NextRequest) {
         sessionVersion: { increment: 1 },
       },
     });
+    if (consumed?.count !== 1) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid or expired reset code.' },
+        { status: 400 }
+      );
+    }
 
     return NextResponse.json({
       success: true,

@@ -49,17 +49,19 @@ function memoryRateLimit(key: string, limit: number, windowMs: number): boolean 
 
 /**
  * H12 — trusted caller identity. The client-supplied X-Forwarded-For header
- * is trivially spoofable (any attacker can cycle values to rotate identity
- * and reset every limit), so it is NEVER trusted as the primary key. The
- * platform-provided connection IP (req.ip) is authoritative when present;
- * the first XFF hop is used only as a last resort and is documented as
- * spoofable (dev-mode proxy setups without req.ip).
+ * is trivially spoofable when its first entry is trusted (any attacker can
+ * cycle values to rotate identity and reset every limit), so the platform
+ * connection IP is used when present and only the last proxy-appended XFF
+ * hop is used as a fallback.
  */
 function callerIdentity(req: NextRequest): string {
   const ip = (req as any).ip;
   if (typeof ip === "string" && ip.length > 0) return ip;
-  const xff = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  if (xff) return xff;
+  const hops = req.headers.get("x-forwarded-for")
+    ?.split(",")
+    .map((hop) => hop.trim())
+    .filter(Boolean);
+  if (hops && hops.length > 0) return hops[hops.length - 1];
   return "unknown";
 }
 
@@ -83,12 +85,14 @@ type RateLimitType = keyof typeof RATE_LIMITS;
 // rotating the first XFF entry. Render appends the connection IP at its edge.
 export async function checkMerchantLoginLimit(
   req: NextRequest,
-  scope: 'password' | 'verify' | 'send' | 'cooldown',
+  scope: 'password' | 'verify' | 'send' | 'cooldown' | 'verification' | 'admin',
   account?: string,
 ): Promise<boolean> {
   const ip = (req as any).ip || req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
   const config = scope === 'cooldown' ? { limit: 1, windowMs: 60_000 }
     : scope === 'send' ? { limit: 5, windowMs: 15 * 60_000 }
+    : scope === 'verification' ? { limit: account ? 5 : 20, windowMs: 15 * 60_000 }
+    : scope === 'admin' ? { limit: 5, windowMs: 15 * 60_000 }
     : { limit: scope === 'password' ? 10 : 20, windowMs: 15 * 60_000 };
   const key = `merchant-login:${scope}:${account ? 'account' : 'ip'}:${createHash('sha256').update(account || ip).digest('hex')}`;
   if (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
@@ -113,11 +117,14 @@ export async function checkRateLimit(
   const config = RATE_LIMITS[type];
 
   // Get identifier — prefer API key (a bearer secret an attacker cannot
-  // spoof), fall back to the TRUSTED connection identity (H12: req.ip, not
-  // the client-supplied X-Forwarded-For header, which is freely spoofable).
+  // spoof), stored only as a SHA-256 digest so the raw secret never appears
+  // in Redis keys or memory-store keys. Fall back to the trusted connection
+  // identity (H12: req.ip, not the client-supplied first XFF hop).
   const apiKey = req.headers.get('x-api-key') || '';
   const ip = callerIdentity(req);
-  const identifier = apiKey ? `key:${apiKey}` : `ip:${ip}`;
+  const identifier = apiKey
+    ? `key:${createHash('sha256').update(apiKey).digest('hex')}`
+    : `ip:${ip}`;
   const key = `rl:${type}:${identifier}`;
 
   // Try Upstash if configured
