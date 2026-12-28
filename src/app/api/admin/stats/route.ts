@@ -45,11 +45,11 @@ export async function GET(req: NextRequest) {
         const all = network === 'all';
         const [logs, sellers, buyers, wallets, agents, escrows, jobCount] = await Promise.all([
             prisma.paymentLog.findMany({ select: {
-                amount: true, status: true, timestamp: true, chain: true, merchantId: true,
+                amount: true, currency: true, arcTxHash: true, status: true, timestamp: true, chain: true, merchantId: true,
                 merchantSCA: true, payerSCA: true, agentSCA: true, directProof: { select: { chainId: true } },
             } }),
-            prisma.merchant.findMany({ select: { id: true, createdAt: true, walletProvider: true, walletAddress: true } }),
-            prisma.consumerAccount.findMany({ select: { createdAt: true, walletType: true, walletAddress: true, linkedCircleAddress: true } }),
+            prisma.merchant.findMany({ select: { id: true, email: true, createdAt: true, walletProvider: true, walletAddress: true } }),
+            prisma.consumerAccount.findMany({ select: { email: true, createdAt: true, walletType: true, walletAddress: true, linkedCircleAddress: true } }),
             prisma.circleWallet.findMany({ select: { createdAt: true, blockchain: true } }),
             prisma.agentRegistry.findMany({ select: { createdAt: true, scaAddress: true, isLegacy: true } }),
             prisma.escrow.findMany({ select: { createdAt: true, contractAddress: true } }),
@@ -80,6 +80,19 @@ export async function GET(req: NextRequest) {
         const circleWallets = wallets.filter(w => all || isMainnet({ createdAt: w.createdAt,
             chainId: w.blockchain === 'ARC' ? 5042 : arcChain(w.blockchain) }));
 
+        const recentSignups = [
+            ...merchants.map(({ createdAt, email }) => ({ createdAt, email, type: 'Merchant' })),
+            ...consumers.map(({ createdAt, email }) => ({ createdAt, email, type: 'Consumer' })),
+        ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, 25)
+            .map(({ email, ...signup }) => ({ ...signup, email: email ? `${email[0]}***@***` : null }));
+        const recentTransactions = payments.slice().sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime())
+            .slice(0, 25).map(({ timestamp, amount, currency, status, arcTxHash, mainnet }) => {
+                const network = mainnet ? 'mainnet' : 'testnet';
+                const base = cfg.name === network ? cfg.explorerBaseUrl
+                    : mainnet ? 'https://explorer.arc.io' : 'https://testnet.arcscan.app';
+                return { timestamp, amount, currency, status, network,
+                    explorerUrl: arcTxHash && /^0x[0-9a-f]{64}$/i.test(arcTxHash) ? `${base}/tx/${arcTxHash}` : null };
+            });
         const successfulPayments = payments.filter((p) => p.status === 'SUCCESS');
         const totalVolume = successfulPayments.reduce((sum, p) => sum + p.amount, 0);
         const successRate =
@@ -95,6 +108,8 @@ export async function GET(req: NextRequest) {
             success: true,
             data: {
                 network,
+                recentSignups,
+                recentTransactions,
                 totals: {
                     totalVolume: parseFloat(totalVolume.toFixed(4)),
                     totalTransactions: payments.length,

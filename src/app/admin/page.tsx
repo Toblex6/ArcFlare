@@ -7,6 +7,8 @@ import Link from 'next/link';
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 
 interface AdminStats {
+    recentSignups: { createdAt: string; email: string | null; type: string }[];
+    recentTransactions: { timestamp: string; amount: number; currency: string; status: string; network: string; explorerUrl: string | null }[];
     totals: {
         totalVolume: number;
         totalTransactions: number;
@@ -28,6 +30,21 @@ interface AdminStats {
     newMerchantsPerDay: { date: string; count: number }[];
     newConsumersPerDay: { date: string; count: number }[];
     volumePerDay: { date: string; volume: number }[];
+}
+
+function ActivityTable({ title, columns, rows }: { title: string; columns: string[]; rows: React.ReactNode[][] }) {
+    const cell = { padding: '12px 10px', borderBottom: '1px solid #33271e' };
+    return <section style={{ marginTop: 24 }}>
+        <h2 style={{ fontSize: 16 }}>{title}</h2>
+        <div style={{ overflowX: 'auto' }}>
+            <table aria-label={title} style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', whiteSpace: 'nowrap', fontSize: 13 }}>
+                <thead style={{ color: '#c8975a' }}><tr>{columns.map(c => <th key={c} scope="col" style={cell}>{c}</th>)}</tr></thead>
+                <tbody>{rows.map((row, i) => <tr key={i}>{row.map((value, j) => <td key={columns[j]} style={cell}>{value}</td>)}</tr>)}
+                    {!rows.length && <tr><td colSpan={columns.length} style={cell}>No activity for this network.</td></tr>}
+                </tbody>
+            </table>
+        </div>
+    </section>;
 }
 
 export default function AdminDashboard() {
@@ -187,6 +204,12 @@ export default function AdminDashboard() {
                         ))}
                     </div>
                 </div>
+                <ActivityTable title="Last 25 signups" columns={['Signed up', 'Account', 'Email']}
+                    rows={stats.recentSignups.map(s => [new Date(s.createdAt).toLocaleString(), s.type, s.email ?? '—'])} />
+                <ActivityTable title="Last 25 transactions" columns={['Time', 'Network', 'Amount', 'Status', 'Explorer']}
+                    rows={stats.recentTransactions.map(t => [new Date(t.timestamp).toLocaleString(), t.network,
+                        `${t.amount.toFixed(6)} ${t.currency}`, t.status,
+                        t.explorerUrl ? <a href={t.explorerUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#e3b478' }}>View transaction ↗</a> : '—'])} />
                 </>}
             </div>
         </main>
