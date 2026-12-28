@@ -12,7 +12,6 @@ const FOOTER_LINKS: { href: string; label: string }[] = [
   { href: '/consumer', label: 'Individual app' },
   { href: '/start', label: 'Get started' },
   { href: '/merchant/login', label: 'Business login' },
-  { href: '/stats', label: 'Stats' },
   { href: '/terms', label: 'Terms' },
   { href: '/privacy', label: 'Privacy' },
 ].filter(({ href }) => !isHrefHidden(href));
