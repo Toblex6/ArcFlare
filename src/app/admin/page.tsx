@@ -33,49 +33,40 @@ interface AdminStats {
 export default function AdminDashboard() {
     const router = useRouter();
     const [stats, setStats] = useState<AdminStats | null>(null);
-    const [loading, setLoading] = useState(true);
+    const [network, setNetwork] = useState<'mainnet' | 'all'>('mainnet');
     const [error, setError] = useState<string | null>(null);
 
-    const fetchStats = async () => {
+    const fetchStats = async (signal: AbortSignal) => {
         try {
-            const res = await fetch('/api/admin/stats');
+            const res = await fetch(`/api/admin/stats?network=${network}`, { signal });
             if (res.status === 401) {
                 router.replace('/admin/login');
                 return;
             }
             const data = await res.json();
+            if (signal.aborted) return;
             if (!data.success) throw new Error(data.error);
             setStats(data.data);
             setError(null);
         } catch (e: any) {
-            setError(e.message || 'Could not load stats.');
-        } finally {
-            setLoading(false);
+            if (!signal.aborted) setError(e.message || 'Could not load stats.');
         }
     };
 
     useEffect(() => {
-        fetchStats();
-        const interval = setInterval(fetchStats, 30000);
-        return () => clearInterval(interval);
-    }, []);
+        const controller = new AbortController();
+        const refresh = () => fetchStats(controller.signal);
+        refresh();
+        const interval = setInterval(refresh, 30000);
+        return () => { controller.abort(); clearInterval(interval); };
+    }, [network]);
 
     const signOut = async () => {
         await fetch('/api/admin/login', { method: 'DELETE' });
         router.replace('/admin/login');
     };
 
-    if (loading) {
-        return (
-            <div style={{ minHeight: '100vh', background: '#0e0b08', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <p style={{ color: '#c8975a', fontFamily: 'monospace' }}>Loading...</p>
-            </div>
-        );
-    }
-
-    if (!stats) return null;
-
-    const chartData = stats.volumePerDay.map((v, i) => ({
+    const chartData = stats?.volumePerDay.map((v, i) => ({
         date: v.date.slice(5),
         volume: v.volume,
         merchants: stats.newMerchantsPerDay[i]?.count || 0,
@@ -85,12 +76,22 @@ export default function AdminDashboard() {
     return (
         <main style={{ minHeight: '100vh', background: '#0e0b08', color: '#f0ece6', fontFamily: 'Inter, system-ui, sans-serif', padding: '24px' }}>
             <div style={{ maxWidth: 1100, margin: '0 auto' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, justifyContent: 'space-between', alignItems: 'center', marginBottom: 28 }}>
                     <div>
                         <h1 style={{ fontSize: 22, fontWeight: 700, margin: '0 0 4px' }}>Platform Overview</h1>
-                        <p style={{ color: '#6b5a45', fontSize: 13, margin: 0 }}>Across every merchant and consumer — last 30 days</p>
+                        <div role="group" aria-label="Network" style={{ display: 'inline-flex', marginTop: 8, background: '#241c16', padding: 3, borderRadius: 8 }}>
+                            {(['mainnet', 'all'] as const).map(value => (
+                                <button key={value} aria-pressed={network === value} onClick={() => {
+                                    if (network === value) return;
+                                    setStats(null); setError(null); setNetwork(value);
+                                }} style={{ border: 0, borderRadius: 6, padding: '9px 18px', cursor: 'pointer', fontWeight: 600,
+                                    background: network === value ? '#c8975a' : 'transparent', color: network === value ? '#100c08' : '#eee4da' }}>
+                                    {value === 'mainnet' ? 'Mainnet' : 'All'}
+                                </button>
+                            ))}
+                        </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 8 }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                         <Link href="/admin/jobs" style={{ background: '#1a1410', border: '1px solid #2d2015', borderRadius: 8, padding: '8px 16px', color: '#9ca3af', fontSize: 12, textDecoration: 'none' }}>
                             Job Moderation
                         </Link>
@@ -109,7 +110,8 @@ export default function AdminDashboard() {
                     </div>
                 )}
 
-                {/* Top-line stat cards */}
+                {!stats && !error && <p role="status">Loading overview…</p>}
+                {stats && <>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 14, marginBottom: 24 }}>
                     {[
                         { label: 'Total Volume', value: `${stats.totals.totalVolume.toLocaleString()} USDC` },
@@ -185,6 +187,7 @@ export default function AdminDashboard() {
                         ))}
                     </div>
                 </div>
+                </>}
             </div>
         </main>
     );
