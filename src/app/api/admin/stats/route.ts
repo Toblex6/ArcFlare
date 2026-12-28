@@ -2,6 +2,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/src/lib/prisma';
 import { resolveAdminSession } from '@/src/lib/middleware/withAdminAuth';
+import { isMainnet, isMainnetAccount, MAINNET_START } from '@/src/lib/admin/networkFilter';
+import { getNetworkConfig, TESTNET_ESCROW_ADDRESS } from '@/src/lib/config/network';
+
+function arcChain(label: string) {
+    const key = label.toLowerCase().replace(/[-_ ]/g, '');
+    if (['arctestnet', 'testnet', '5042002'].includes(key)) return 5042002;
+    if (['arcmainnet', 'mainnet', '5042'].includes(key)) return 5042;
+    return undefined;
+}
 
 function bucketByDay(dates: Date[], daysBack: number) {
     const buckets: Record<string, number> = {};
@@ -29,23 +38,47 @@ export async function GET(req: NextRequest) {
             return NextResponse.json({ success: false, error: 'Unauthorized.' }, { status: 401 });
         }
 
-        const [
-            payments,
-            merchants,
-            consumers,
-            circleWallets,
-            agentCount,
-            escrowCount,
-            jobCount,
-        ] = await Promise.all([
-            prisma.paymentLog.findMany({ select: { amount: true, status: true, timestamp: true } }),
-            (prisma as any).merchant.findMany({ select: { createdAt: true, walletProvider: true } }),
-            (prisma as any).consumerAccount.findMany({ select: { createdAt: true, walletType: true } }),
-            (prisma as any).circleWallet.findMany({ select: { createdAt: true } }),
-            (prisma as any).agentRegistry.count(),
-            (prisma as any).escrow.count(),
-            (prisma as any).erc8183Job.count(),
+        const network = req.nextUrl.searchParams.get('network') ?? 'mainnet';
+        if (network !== 'mainnet' && network !== 'all') {
+            return NextResponse.json({ success: false, error: 'Use network=mainnet or all.' }, { status: 400 });
+        }
+        const all = network === 'all';
+        const [logs, sellers, buyers, wallets, agents, escrows, jobCount] = await Promise.all([
+            prisma.paymentLog.findMany({ select: {
+                amount: true, status: true, timestamp: true, chain: true, merchantId: true,
+                merchantSCA: true, payerSCA: true, agentSCA: true, directProof: { select: { chainId: true } },
+            } }),
+            prisma.merchant.findMany({ select: { id: true, createdAt: true, walletProvider: true, walletAddress: true } }),
+            prisma.consumerAccount.findMany({ select: { createdAt: true, walletType: true, walletAddress: true, linkedCircleAddress: true } }),
+            prisma.circleWallet.findMany({ select: { createdAt: true, blockchain: true } }),
+            prisma.agentRegistry.findMany({ select: { createdAt: true, scaAddress: true, isLegacy: true } }),
+            prisma.escrow.findMany({ select: { createdAt: true, contractAddress: true } }),
+            prisma.erc8183Job.count({ where: all ? {} : { createdAt: { gte: new Date(MAINNET_START) } } }),
         ]);
+
+        const contracts = new Map<string, string>();
+        const cfg = getNetworkConfig();
+        if (cfg.escrowAddress) contracts.set(cfg.escrowAddress.toLowerCase(), cfg.name);
+        contracts.set(TESTNET_ESCROW_ADDRESS.toLowerCase(), 'testnet');
+        const escrowCount = all ? escrows.length : escrows.filter(e => isMainnet(e, contracts)).length;
+        const payments = logs.map(p => ({ ...p, mainnet: isMainnet({
+            createdAt: p.timestamp, chainId: p.directProof?.chainId ?? arcChain(p.chain), explorerUrl: p.chain,
+        }) })).filter(p => all || p.mainnet);
+        const merchantIds = new Set<string>();
+        const addresses = new Set<string>();
+        for (const p of payments) {
+            if (!p.mainnet || p.status !== 'SUCCESS') continue;
+            if (p.merchantId) merchantIds.add(p.merchantId);
+            for (const address of [p.merchantSCA, p.payerSCA, p.agentSCA]) {
+                if (address) addresses.add(address.toLowerCase());
+            }
+        }
+        const active = (address: string | null) => !!address && addresses.has(address.toLowerCase());
+        const merchants = sellers.filter(m => all || isMainnetAccount(m, merchantIds.has(m.id) || active(m.walletAddress)));
+        const consumers = buyers.filter(c => all || isMainnetAccount(c, active(c.walletAddress) || active(c.linkedCircleAddress)));
+        const agentCount = agents.filter(a => all || (!a.isLegacy && isMainnetAccount(a, active(a.scaAddress)))).length;
+        const circleWallets = wallets.filter(w => all || isMainnet({ createdAt: w.createdAt,
+            chainId: w.blockchain === 'ARC' ? 5042 : arcChain(w.blockchain) }));
 
         const successfulPayments = payments.filter((p) => p.status === 'SUCCESS');
         const totalVolume = successfulPayments.reduce((sum, p) => sum + p.amount, 0);
@@ -61,6 +94,7 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({
             success: true,
             data: {
+                network,
                 totals: {
                     totalVolume: parseFloat(totalVolume.toFixed(4)),
                     totalTransactions: payments.length,
